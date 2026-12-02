@@ -9,27 +9,28 @@ use Illuminate\Support\Facades\Auth;
 class AuditoriaController extends Controller
 {
     /**
-     * Muestra la bandeja de registros PENDIENTES que llegaron desde Google Sheets.
+     * Muestra la bandeja de registros PENDIENTES en bd_censo_campo.
      */
     public function bandejaLimpieza()
     {
-        $pendientes = DB::table('bd_censos_campo as c')
-            ->join('bd_activos_maestro as a', 'c.act_id', '=', 'a.act_id')
-            ->join('bd_ubicaciones as u', 'c.ubi_id', '=', 'u.ubi_id')
-            ->join('bd_estados_fisicos as e', 'c.est_id', '=', 'e.est_id')
-            ->join('bd_usuarios as op', 'c.usu_id_operador', '=', 'op.usu_id')
+        $pendientes = DB::table('bd_censo_campo as cc')
+            ->join('cen_censos as ce', 'cc.cer_id', '=', 'ce.cer_id')
+            ->join('bd_activos_maestro as a', 'cc.act_id', '=', 'a.act_id')
+            ->leftJoin('bd_ubicaciones as u', 'cc.ubi_id', '=', 'u.ubi_id')
+            ->leftJoin('bd_estados_fisicos as e', 'cc.est_id', '=', 'e.est_id')
             ->select(
-                'c.cen_id',
-                'c.cen_fecha',
+                'cc.cdc_id as cen_id',
+                'ce.cer_fecha as cen_fecha',
                 'a.act_codigo',
                 'a.act_denominacion',
-                'e.est_nombre as estado_hallado',
-                'u.ubi_nombre as ubicacion_hallada',
-                'op.usu_nombres as operador',
-                'c.cen_observaciones'
+                DB::raw("COALESCE(e.est_nombre, 'SIN ESTADO') as estado_hallado"),
+                DB::raw("COALESCE(u.ubi_nombre, 'SIN UBICACIÓN') as ubicacion_hallada"),
+                DB::raw("'CAMPO / SHEETS' as operador"),
+                'ce.cer_observaciones as cen_observaciones'
             )
-            ->where('c.cen_estado_limpieza', 'PENDIENTE')
-            ->orderBy('c.cen_fecha', 'desc')
+            ->where('cc.cdk_estado_limpieza', 'ILIKE', 'PENDIENTE')
+            ->orderBy('ce.cer_fecha', 'desc')
+            ->orderBy('cc.cdc_id', 'desc')
             ->paginate(15);
 
         return view('auditoria.limpieza', compact('pendientes'));
@@ -43,37 +44,49 @@ class AuditoriaController extends Controller
         $request->validate([
             'cen_id' => 'required|integer',
             'accion' => 'required|in:APROBADO_SIN_CAMBIOS,RECHAZADO',
-            'observacion' => 'nullable|string'
+            'observacion' => 'nullable|string|max:500',
         ]);
 
-        $nuevoEstado = $request->accion === 'APROBADO_SIN_CAMBIOS' ? 'CONCILIADO' : 'RECHAZADO';
-        
-        $idAuditor = Auth::id(); 
+        $nuevoEstado = $request->accion === 'APROBADO_SIN_CAMBIOS' ? 'CENSADO' : 'RECHAZADO';
+        $idAuditor = Auth::id();
 
-        // Regla RF-1: Segregación de Funciones
-        $censoOriginal = DB::table('bd_censos_campo')->where('cen_id', $request->cen_id)->first();
-        
-        if ($censoOriginal->usu_id_operador == $idAuditor) {
-            return back()->with('error', 'Violación de control interno: No puedes auditar ni aprobar un registro que tú mismo has levantado en campo.');
+        $censoOriginal = DB::table('bd_censo_campo')->where('cdc_id', $request->cen_id)->first();
+        if (!$censoOriginal) {
+            return back()->with('error', 'El registro de censo seleccionado no existe.');
+        }
+
+        // Regla RF-1: Evitar que el mismo usuario que creó manualmente el activo lo concilie
+        $registroCreador = DB::table('aud_bitacora_trazabilidad')
+            ->where('act_id', $censoOriginal->act_id)
+            ->where('aud_accion', 'CREACION MANUAL')
+            ->orderBy('created_at', 'desc')
+            ->first();
+
+        if ($registroCreador && (int) $registroCreador->usu_id === (int) $idAuditor) {
+            return back()->with('error', 'Violación de control interno: No puedes auditar ni aprobar un registro que tú mismo has ingresado.');
         }
 
         DB::beginTransaction();
         try {
-            DB::table('bd_censos_campo')
-                ->where('cen_id', $request->cen_id)
-                ->update(['cen_estado_limpieza' => $nuevoEstado]);
+            DB::table('bd_censo_campo')
+                ->where('cdc_id', $request->cen_id)
+                ->update(['cdk_estado_limpieza' => $nuevoEstado]);
 
-            DB::table('bd_conciliaciones_limpieza')->insert([
-                'cen_id' => $request->cen_id,
-                'usu_id_auditor' => $idAuditor,
-                'con_accion' => $request->accion,
-                'con_observacion_auditor' => $request->observacion,
-                'con_fecha_limpieza' => now()
+            $detalle = "Conciliación ({$request->accion}) -> Estado: {$nuevoEstado}";
+            if ($request->filled('observacion')) {
+                $detalle .= ' | Obs: ' . trim($request->input('observacion'));
+            }
+
+            DB::table('aud_bitacora_trazabilidad')->insert([
+                'act_id' => $censoOriginal->act_id,
+                'usu_id' => $idAuditor,
+                'aud_accion' => 'CONCILIACION AUDITORIA',
+                'aud_detalle' => $detalle,
+                'created_at' => now(),
             ]);
 
             DB::commit();
             return back()->with('success', 'Registro conciliado exitosamente.');
-
         } catch (\Exception $e) {
             DB::rollBack();
             return back()->with('error', 'Error al conciliar: ' . $e->getMessage());
@@ -81,18 +94,24 @@ class AuditoriaController extends Controller
     }
 
     /**
-     * Muestra el Padrón Institucional consumiendo la Vista pre-calculada de MariaDB.
+     * Muestra el Padrón Institucional consumiendo la Vista v_bd_tabla_master.
      */
     public function padronMaestro(Request $request)
     {
         $query = DB::table('v_bd_tabla_master');
 
-        if ($request->has('buscar')) {
-            $query->where('codigo_patrimonial', 'LIKE', '%' . $request->buscar . '%')
-                  ->orWhere('denominacion', 'LIKE', '%' . $request->buscar . '%');
+        if ($request->filled('buscar')) {
+            $busqueda = trim($request->input('buscar'));
+            $query->where(function ($q) use ($busqueda) {
+                $q->where('codigo_patrimonial', 'ILIKE', "%{$busqueda}%")
+                  ->orWhere('denominacion', 'ILIKE', "%{$busqueda}%")
+                  ->orWhere('ubicacion', 'ILIKE', "%{$busqueda}%");
+            });
         }
 
-        $activos = $query->paginate(20);
+        $activos = $query->orderBy('codigo_patrimonial', 'asc')
+            ->paginate(20)
+            ->appends($request->query());
 
         return view('auditoria.padron', compact('activos'));
     }

@@ -9,7 +9,7 @@ use Illuminate\Support\Facades\DB;
 class SincronizarCensoCommand extends Command
 {
     protected $signature = 'censo:sync';
-    protected $description = 'Jala la data de Google Sheets (Master + Historico) y la inyecta en MariaDB';
+    protected $description = 'Jala la data de Google Sheets y la inyecta en bd_staging_censo (PostgreSQL)';
 
     public function handle()
     {
@@ -20,10 +20,9 @@ class SincronizarCensoCommand extends Command
             return 1;
         }
 
-        $this->info("📡 Extrayendo datos unificados de Google Sheets (Master + Histórico)...");
+        $this->info("📡 Extrayendo datos de Google Sheets...");
 
         try {
-            // Jalar el JSON unificado
             $response = Http::withoutVerifying()->timeout(120)->get($url);
 
             if (!$response->successful()) {
@@ -32,15 +31,25 @@ class SincronizarCensoCommand extends Command
             }
 
             $json = $response->json();
+            if (!is_array($json)) {
+                $this->error("❌ Respuesta JSON inválida desde Google Sheets.");
+                return 1;
+            }
 
-            if (!isset($json['data']) || count($json['data']) === 0) {
-                $this->warn("⚠️ La hoja de histórico está vacía. No hay datos que migrar.");
+            if (isset($json['status']) && $json['status'] === 'error') {
+                $this->error("❌ Error en Apps Script: " . ($json['message'] ?? 'Error desconocido'));
+                return 1;
+            }
+
+            $items = (isset($json['data']) && is_array($json['data'])) ? $json['data'] : $json;
+
+            if (empty($items)) {
+                $this->warn("⚠️ La hoja está vacía. No hay datos que migrar.");
                 return 0;
             }
 
-            $items = $json['data'];
             $total = count($items);
-            $this->info("📦 Se leyeron {$total} censos. Ingiriendo en base de datos BCNF...");
+            $this->info("📦 Se leyeron {$total} registros. Ingiriendo en bd_staging_censo...");
 
             $bar = $this->output->createProgressBar($total);
             $bar->start();
@@ -48,24 +57,32 @@ class SincronizarCensoCommand extends Command
             DB::beginTransaction();
 
             foreach ($items as $item) {
-                // Convertimos los strings vacíos a null para que MariaDB no falle en columnas numéricas
-                $orden = (trim($item['orden']) === '') ? null : (int) $item['orden'];
+                if (!is_array($item) || empty($item['codigo'])) {
+                    $bar->advance();
+                    continue;
+                }
 
-                DB::statement('CALL sp_bd_ingestar_datos_campo(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', [
-                    $orden,
-                    $item['codigo'],
-                    $item['denominacion'],
-                    $item['marca'],
-                    $item['modelo'],
-                    $item['categoria'],
-                    $item['color'],
-                    $item['serie'],
-                    $item['dimensiones'],
-                    $item['fecha'],
-                    $item['estado'],
-                    $item['ubicacion'],
-                    $item['observaciones'],
-                    $item['dni_operador']
+                $orden = isset($item['orden']) && trim((string) $item['orden']) !== '' ? (int) $item['orden'] : null;
+
+                DB::table('bd_staging_censo')->insert([
+                    'stg_orden' => $orden,
+                    'codigo_patrimonial' => trim((string) $item['codigo']),
+                    'denominacion' => !empty($item['denominacion']) ? trim((string) $item['denominacion']) : 'SIN DENOMINACION',
+                    'marca' => $item['marca'] ?? '',
+                    'modelo' => $item['modelo'] ?? '',
+                    'tipo' => $item['tipo'] ?? ($item['categoria'] ?? ''),
+                    'color' => $item['color'] ?? '',
+                    'serie' => $item['serie'] ?? '',
+                    'dimensiones' => !empty($item['dimensiones']) ? $item['dimensiones'] : 'SIN DIMENSIONES',
+                    'fecha_censo' => !empty($item['fecha']) ? $item['fecha'] : now()->toDateString(),
+                    'anio_auditoria' => !empty($item['anio_auditoria']) ? (int) $item['anio_auditoria'] : (int) date('Y'),
+                    'estado' => !empty($item['estado']) ? $item['estado'] : 'BUENO',
+                    'constatado_actual' => !empty($item['constatado_actual']) ? $item['constatado_actual'] : 'CENSADO',
+                    'alerta_movimiento' => !empty($item['alerta_movimiento']) ? $item['alerta_movimiento'] : 'SIN VARIACIÓN',
+                    'ubicacion' => !empty($item['ubicacion']) ? $item['ubicacion'] : 'GENERAL',
+                    'observaciones' => $item['observaciones'] ?? '',
+                    'dni_auditor' => $item['dni_auditor'] ?? ($item['dni_operador'] ?? 'SISTEMA'),
+                    'creado_en' => now(),
                 ]);
 
                 $bar->advance();
@@ -74,7 +91,7 @@ class SincronizarCensoCommand extends Command
             DB::commit();
             $bar->finish();
             $this->newLine(2);
-            $this->info("✅ ¡Sincronización completada! Los datos se asignaron a los catálogos y a la bandeja de limpieza.");
+            $this->info("✅ ¡Sincronización completada! Los datos se cargaron en bd_staging_censo.");
 
             return 0;
 

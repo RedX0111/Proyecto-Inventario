@@ -22,6 +22,7 @@
                 @if(request('ubicacion')) <input type="hidden" name="ubicacion" value="{{ request('ubicacion') }}"> @endif
                 @if(request('estado')) <input type="hidden" name="estado" value="{{ request('estado') }}"> @endif
                 @if(request('alerta')) <input type="hidden" name="alerta" value="{{ request('alerta') }}"> @endif
+                @if(request('constatado')) <input type="hidden" name="constatado" value="{{ request('constatado') }}"> @endif
 
                 <select name="periodo" class="bg-[#12141c] border border-gray-700 text-white rounded-lg p-2 text-sm focus:ring-2 focus:ring-blue-500 outline-none transition cursor-pointer" onchange="this.form.submit()">
                     @foreach($periodos as $per)
@@ -98,7 +99,7 @@
             
             <div>
                 <p class="text-[15px] font-semibold text-gray-300">Deterioro interanual</p>
-                <h3 class="text-4xl font-bold text-white mt-1">{{ $deterioro ?? '6' }}%</h3>
+                <h3 class="text-4xl font-bold text-white mt-1">{{ $deterioro ?? 0 }}%</h3>
                 <p class="text-sm text-gray-500 mt-1">bajaron de estado</p>
             </div>
         </div>
@@ -133,17 +134,46 @@
     <!-- PESTAÑA 2: TRAZABILIDAD (KPIs de Alertas + Tabla) -->
     <div id="contenido-trazabilidad" class="space-y-6" style="display: none;">
         
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div class="bg-red-950/40 border border-red-900/50 p-5 rounded-xl shadow-lg">
-                <p class="text-sm text-red-400">Activos no encontrados / incidencias</p>
-                <h3 class="text-3xl font-bold text-red-200 mt-1">{{ $alertasMovimiento ?? 0 }}</h3>
-                <p class="text-xs text-red-400/80 mt-1">crítico — requiere atención en bitácora</p>
-            </div>
-            <div class="bg-amber-950/40 border border-amber-900/50 p-5 rounded-xl shadow-lg">
-                <p class="text-sm text-amber-400">Alertas de movimiento sin resolver</p>
-                <h3 class="text-3xl font-bold text-amber-200 mt-1">{{ $pendientes ?? 0 }}</h3>
-                <p class="text-xs text-amber-400/80 mt-1">registradas en el periodo actual</p>
-            </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+            <!-- KPI 1: No Localizados / Faltantes -->
+            <a href="{{ route('admin.dashboard', ['periodo' => $periodoSeleccionado, 'constatado' => 'FALTANTES']) }}" 
+               class="bg-red-950/40 hover:bg-red-950/60 border border-red-900/50 p-5 rounded-xl shadow-lg transition flex flex-col justify-between">
+                <div>
+                    <p class="text-xs font-semibold uppercase tracking-wider text-red-400">No Localizados / Faltantes</p>
+                    <h3 class="text-3xl font-bold text-red-200 mt-1">{{ $noLocalizados ?? 0 }}</h3>
+                </div>
+                <p class="text-xs text-red-400/80 mt-2">crítico — pendientes de ubicación (clic para filtrar)</p>
+            </a>
+
+            <!-- KPI 2: Activos Reubicados -->
+            <a href="{{ route('admin.dashboard', ['periodo' => $periodoSeleccionado, 'alerta' => 'REUBICADO']) }}" 
+               class="bg-amber-950/40 hover:bg-amber-950/60 border border-amber-900/50 p-5 rounded-xl shadow-lg transition flex flex-col justify-between">
+                <div>
+                    <p class="text-xs font-semibold uppercase tracking-wider text-amber-400">Activos Reubicados</p>
+                    <h3 class="text-3xl font-bold text-amber-200 mt-1">{{ $reubicados ?? 0 }}</h3>
+                </div>
+                <p class="text-xs text-amber-400/80 mt-2">cambiaron de ambiente (clic para filtrar)</p>
+            </a>
+
+            <!-- KPI 3: Altas Nuevas en Período -->
+            <a href="{{ route('admin.dashboard', ['periodo' => $periodoSeleccionado, 'alerta' => 'ALTA NUEVA']) }}" 
+               class="bg-blue-950/40 hover:bg-blue-950/60 border border-blue-900/50 p-5 rounded-xl shadow-lg transition flex flex-col justify-between">
+                <div>
+                    <p class="text-xs font-semibold uppercase tracking-wider text-blue-400">Altas Nuevas en Período</p>
+                    <h3 class="text-3xl font-bold text-blue-200 mt-1">{{ $altasNuevas ?? 0 }}</h3>
+                </div>
+                <p class="text-xs text-blue-400/80 mt-2">incorporaciones al padrón (clic para filtrar)</p>
+            </a>
+
+            <!-- KPI 4: Estado Malo / Crítico -->
+            <a href="{{ route('admin.dashboard', ['periodo' => $periodoSeleccionado, 'estado' => 'MALO']) }}" 
+               class="bg-purple-950/40 hover:bg-purple-950/60 border border-purple-900/50 p-5 rounded-xl shadow-lg transition flex flex-col justify-between">
+                <div>
+                    <p class="text-xs font-semibold uppercase tracking-wider text-purple-400">Estado Malo / Crítico</p>
+                    <h3 class="text-3xl font-bold text-purple-200 mt-1">{{ $estadoCritico ?? 0 }}</h3>
+                </div>
+                <p class="text-xs text-purple-400/80 mt-2">candidatos a mantenimiento o baja (clic para filtrar)</p>
+            </a>
         </div>
 
         <!-- BOTÓN NUEVO ACTIVO -->
@@ -193,6 +223,7 @@
                         <option value="SIN VARIACIÓN" {{ request('alerta') == 'SIN VARIACIÓN' ? 'selected' : '' }}>Sin Variación</option>
                         <option value="REUBICADO" {{ request('alerta') == 'REUBICADO' ? 'selected' : '' }}>Reubicado</option>
                         <option value="ALTA NUEVA" {{ request('alerta') == 'ALTA NUEVA' ? 'selected' : '' }}>Alta Nueva</option>
+                        <option value="NUEVO REGISTRO" {{ request('alerta') == 'NUEVO REGISTRO' ? 'selected' : '' }}>Nuevo Registro</option>
                     </select>
                 </div>
                 <div class="flex gap-2 h-[42px]">
@@ -230,7 +261,7 @@
                                 <span class="block text-white">{{ $reg->denominacion }}</span>
                                 @if($reg->alerta_movimiento == 'REUBICADO')
                                     <span class="text-[10px] text-red-400 uppercase font-bold tracking-wider">⚠ Reubicado</span>
-                                @elseif($reg->alerta_movimiento == 'ALTA NUEVA')
+                                @elseif(in_array($reg->alerta_movimiento, ['ALTA NUEVA', 'NUEVO REGISTRO']))
                                     <span class="text-[10px] text-blue-400 uppercase font-bold tracking-wider">✦ Nuevo</span>
                                 @endif
                             </td>
@@ -247,14 +278,17 @@
                             <td class="px-5 py-4">
                                 @if($reg->constatado_actual == 'CENSADO')
                                     <span class="bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 px-2.5 py-1 rounded-md text-xs font-semibold">Censado</span>
+                                @elseif($reg->constatado_actual == 'PENDIENTE')
+                                    <span class="bg-amber-500/10 text-amber-400 border border-amber-500/20 px-2.5 py-1 rounded-md text-xs font-semibold">Pendiente</span>
                                 @else
-                                    <span class="bg-gray-800 text-gray-300 border border-gray-700 px-2.5 py-1 rounded-md text-xs font-semibold">No Localizado</span>
+                                    <span class="bg-gray-800 text-gray-300 border border-gray-700 px-2.5 py-1 rounded-md text-xs font-semibold">{{ $reg->constatado_actual ? ucwords(strtolower($reg->constatado_actual)) : 'No Localizado' }}</span>
                                 @endif
                             </td>
                             <td class="px-5 py-4 text-center">
                                 <div class="flex items-center justify-center gap-2">
                                     <button type="button"
-                                        onclick='abrirModalEditar(@json($reg))'
+                                        data-reg="{{ json_encode($reg) }}"
+                                        onclick="abrirModalEditar(JSON.parse(this.dataset.reg))"
                                         class="bg-blue-600/10 hover:bg-blue-600 text-blue-400 hover:text-white border border-blue-500/20 px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer">
                                         ✏️ Editar
                                     </button>
@@ -274,7 +308,7 @@
             
             @if($registrosVista->hasPages())
             <div class="px-5 py-4 border-t border-gray-800 bg-[#161922]">
-                {{ $registrosVista->links('pagination::tailwind') }}
+                {{ $registrosVista->appends(request()->query())->links('pagination::tailwind') }}
             </div>
             @endif
         </div>
@@ -295,6 +329,7 @@
         <form id="formEditarActivo" method="POST" class="p-6 space-y-5">
             @csrf
             @method('PUT')
+            <input type="hidden" name="per_id" value="{{ $periodoSeleccionado }}">
 
             <!-- FILA 1: Código y Denominación -->
             <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -499,7 +534,7 @@
 
                 <div>
                     <label class="block text-xs font-semibold text-gray-400 mb-1 uppercase">Marca</label>
-                    <select name="mar_id" class="bg-[#12141c] border border-gray-700 text-white rounded-lg p-2.5 w-full text-sm focus:ring-2 focus:ring-emerald-500 outline-none appearance-none">
+                    <select id="new_mar_id" name="mar_id" onchange="filtrarModelosPorMarca('new_mar_id', 'new_mod_id')" class="bg-[#12141c] border border-gray-700 text-white rounded-lg p-2.5 w-full text-sm focus:ring-2 focus:ring-emerald-500 outline-none appearance-none">
                         <option value="">Seleccionar Marca...</option>
                         @foreach($marcas as $marca)
                             <option value="{{ $marca->mar_id }}">{{ $marca->mar_nombre }}</option>
@@ -509,10 +544,10 @@
 
                 <div>
                     <label class="block text-xs font-semibold text-gray-400 mb-1 uppercase">Modelo</label>
-                    <select name="mod_id" class="bg-[#12141c] border border-gray-700 text-white rounded-lg p-2.5 w-full text-sm focus:ring-2 focus:ring-emerald-500 outline-none appearance-none">
+                    <select id="new_mod_id" name="mod_id" class="bg-[#12141c] border border-gray-700 text-white rounded-lg p-2.5 w-full text-sm focus:ring-2 focus:ring-emerald-500 outline-none appearance-none">
                         <option value="">Seleccionar Modelo...</option>
                         @foreach($modelos as $modelo)
-                            <option value="{{ $modelo->mod_id }}">{{ $modelo->mod_nombre }}</option>
+                            <option value="{{ $modelo->mod_id }}" data-mar-id="{{ $modelo->mar_id }}">{{ $modelo->mod_nombre }}</option>
                         @endforeach
                     </select>
                 </div>
@@ -626,15 +661,27 @@
         select.selectedIndex = 0;
     }
 
-    function filtrarModelosEditar() {
-        const marId = document.getElementById('edit_mar_id').value;
-        const selectModelo = document.getElementById('edit_mod_id');
+    function filtrarModelosPorMarca(marSelectId, modSelectId) {
+        const marId = document.getElementById(marSelectId).value;
+        const selectModelo = document.getElementById(modSelectId);
 
         for (let opt of selectModelo.options) {
             if (!opt.value) continue;
             const modMarId = opt.getAttribute('data-mar-id');
-            opt.style.display = (!marId || modMarId === marId) ? '' : 'none';
+            const visible = !marId || modMarId === marId;
+            opt.hidden = !visible;
+            opt.disabled = !visible;
+            opt.style.display = visible ? '' : 'none';
         }
+
+        const seleccionada = selectModelo.options[selectModelo.selectedIndex];
+        if (seleccionada && seleccionada.disabled) {
+            selectModelo.selectedIndex = 0;
+        }
+    }
+
+    function filtrarModelosEditar() {
+        filtrarModelosPorMarca('edit_mar_id', 'edit_mod_id');
     }
 
     function abrirModalEditar(reg) {
@@ -686,6 +733,7 @@
                            urlParams.has('ubicacion') || 
                            urlParams.has('estado') || 
                            urlParams.has('alerta') || 
+                           urlParams.has('constatado') || 
                            urlParams.has('page');
         
         let tabGuardada = localStorage.getItem('dashboardTab') || 'resumen';

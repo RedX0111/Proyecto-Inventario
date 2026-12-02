@@ -32,5 +32,12 @@ class DatabaseSeeder extends Seeder
         DB::table('bd_periodos_fiscales')->insertOrIgnore([
             ['per_id' => 1, 'per_anio' => 2026, 'per_cerrado' => 0]
         ]);
+
+        // Sincronizar secuencias SERIAL en PostgreSQL tras inserciones con ID explícito
+        if (DB::getDriverName() === 'pgsql') {
+            DB::statement("SELECT setval(pg_get_serial_sequence('bd_roles', 'rol_id'), COALESCE((SELECT MAX(rol_id) FROM bd_roles), 1), true)");
+            DB::statement("SELECT setval(pg_get_serial_sequence('bd_usuarios', 'usu_id'), COALESCE((SELECT MAX(usu_id) FROM bd_usuarios), 1), true)");
+            DB::statement("SELECT setval(pg_get_serial_sequence('bd_periodos_fiscales', 'per_id'), COALESCE((SELECT MAX(per_id) FROM bd_periodos_fiscales), 1), true)");
+        }
     }
 }

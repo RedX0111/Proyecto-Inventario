@@ -30,7 +30,7 @@
                 </div>
                 <div>
                     <label class="block text-xs text-gray-400 uppercase mb-1">Correo Electrónico</label>
-                    <input type="email" name="usu_correo" class="w-full bg-[#1e2330] border border-gray-700 rounded-xl px-4 py-2.5 text-sm text-white focus:outline-none focus:border-blue-500">
+                    <input type="email" name="usu_correo" required class="w-full bg-[#1e2330] border border-gray-700 rounded-xl px-4 py-2.5 text-sm text-white focus:outline-none focus:border-blue-500">
                 </div>
                 <div>
                     <label class="block text-xs text-gray-400 uppercase mb-1">Contraseña</label>
@@ -68,19 +68,19 @@
                         </tr>
                     </thead>
                     <tbody class="divide-y divide-gray-800 text-gray-300">
-                        <?php foreach($usuarios as$usr): ?>
+                        @foreach($usuarios as $usr)
                         <tr class="hover:bg-[#1e2330]/40 transition">
-                            <td class="py-3 px-4 font-mono text-blue-400"><?php echo $usr->usu_dni; ?></td>
-                            <td class="py-3 px-4"><?php echo $usr->usu_nombres . ' ' .$usr->usu_apellidos; ?></td>
+                            <td class="py-3 px-4 font-mono text-blue-400">{{ $usr->usu_dni }}</td>
+                            <td class="py-3 px-4">{{ $usr->usu_nombres . ' ' . $usr->usu_apellidos }}</td>
                             <td class="py-3 px-4">
-                                <span class="px-2 py-1 bg-blue-950 text-blue-300 rounded-lg text-xs font-bold border border-blue-800/50"><?php echo $usr->rol_nombre; ?></span>
+                                <span class="px-2 py-1 bg-blue-950 text-blue-300 rounded-lg text-xs font-bold border border-blue-800/50">{{ $usr->rol_nombre }}</span>
                             </td>
                             <td class="py-3 px-4 text-center">
-                                <?php if($usr->usu_activo == 1): ?>
+                                @if($usr->usu_activo == 1)
                                     <span class="px-2 py-1 bg-emerald-950 text-emerald-400 rounded-md text-xs font-bold border border-emerald-800/50">ACTIVO</span>
-                                <?php else: ?>
+                                @else
                                     <span class="px-2 py-1 bg-rose-950 text-rose-400 rounded-md text-xs font-bold border border-rose-800/50">INACTIVO</span>
-                                <?php endif; ?>
+                                @endif
                             </td>
                             <td class="px-5 py-4 text-center">
                                 <div class="flex items-center justify-center gap-2">
@@ -127,11 +127,11 @@
                                 </div>
                             </td>
                         </tr>
-                        <?php endforeach; ?>
+                        @endforeach
                     </tbody>
                 </table>
             </div>
-            <div class="mt-4"><?php echo $usuarios->links(); ?></div>
+            <div class="mt-4">{{ $usuarios->links() }}</div>
         </div>
     </div>
 
@@ -154,7 +154,7 @@
                         </div>
                         <div>
                             <label class="block text-xs text-gray-400 uppercase mb-1 font-semibold">Correo Electrónico</label>
-                            <input type="email" id="edit_correo" name="usu_correo" class="w-full bg-[#1e2330] border border-gray-700 rounded-xl px-4 py-2.5 text-sm text-white focus:outline-none focus:border-blue-500">
+                            <input type="email" id="edit_correo" name="usu_correo" required class="w-full bg-[#1e2330] border border-gray-700 rounded-xl px-4 py-2.5 text-sm text-white focus:outline-none focus:border-blue-500">
                         </div>
                         <div>
                             <label class="block text-xs text-gray-400 uppercase mb-1 font-semibold">Nombres</label>
@@ -167,9 +167,9 @@
                         <div>
                             <label class="block text-xs text-gray-400 uppercase mb-1 font-semibold">Rol Asignado</label>
                             <select id="edit_rol" name="rol_id" required class="w-full bg-[#1e2330] border border-gray-700 rounded-xl px-4 py-2.5 text-sm text-white focus:outline-none focus:border-blue-500">
-                                <?php foreach($roles as$rol): ?>
-                                    <option value="<?php echo $rol->rol_id; ?>"><?php echo $rol->rol_nombre; ?></option>
-                                <?php endforeach; ?>
+                                @foreach($roles as $rol)
+                                    <option value="{{ $rol->rol_id }}">{{ $rol->rol_nombre }}</option>
+                                @endforeach
                             </select>
                         </div>
                         <div>

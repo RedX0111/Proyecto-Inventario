@@ -57,32 +57,71 @@ class AdminController extends Controller
                 }
             });
         }
-        if ($request->filled('ubicacion')) $query->where('ubicacion', $request->input('ubicacion'));
-        if ($request->filled('estado')) $query->where('estado', $request->input('estado'));
-        if ($request->filled('alerta')) {
-            $alertaVal = $request->input('alerta');
-            $query->where('alerta_movimiento', 'ILIKE', $alertaVal);
+
+        if ($request->filled('ubicacion')) {
+            $query->where('ubicacion', $request->input('ubicacion'));
         }
 
-        $registrosVista = $query->orderBy('codigo_patrimonial', 'asc')->paginate(15);
+        if ($request->filled('estado')) {
+            $estadoFiltro = strtoupper(trim($request->input('estado')));
+            if ($estadoFiltro === 'MALO') {
+                $query->whereRaw("UPPER(TRIM(estado)) IN ('MALO', 'DETERIORADO', 'BAJA', 'INOPERATIVO')");
+            } else {
+                $query->whereRaw("UPPER(TRIM(estado)) = ?", [$estadoFiltro]);
+            }
+        }
+
+        if ($request->filled('alerta')) {
+            $alertaVal = strtoupper(trim($request->input('alerta')));
+            if ($alertaVal === 'ALTA NUEVA') {
+                $query->whereRaw("UPPER(TRIM(alerta_movimiento)) IN ('ALTA NUEVA', 'NUEVO REGISTRO')");
+            } else {
+                $query->whereRaw("UPPER(TRIM(alerta_movimiento)) = ?", [$alertaVal]);
+            }
+        }
+
+        if ($request->filled('constatado')) {
+            $constatadoVal = strtoupper(trim($request->input('constatado')));
+            if ($constatadoVal === 'FALTANTES') {
+                $query->whereRaw("UPPER(TRIM(constatado_actual)) IN ('NO LOCALIZADO', 'PENDIENTE')");
+            } else {
+                $query->whereRaw("UPPER(TRIM(constatado_actual)) = ?", [$constatadoVal]);
+            }
+        }
+
+        $registrosVista = $query->orderBy('codigo_patrimonial', 'asc')->paginate(15)->withQueryString();
 
         // 4. Indicadores Clave (KPIs)
-        $totalActivos = DB::table('v_bd_tabla_master')->where('anio_auditoria', $anioSeleccionado)->count();
-        
-        $verificados = DB::table('v_bd_tabla_master')
-            ->where('anio_auditoria', $anioSeleccionado)
-            ->where('constatado_actual', 'ILIKE', 'CENSADO')
+        $basePeriodo = DB::table('v_bd_tabla_master')
+            ->where('anio_auditoria', $anioSeleccionado);
+
+        $totalActivos = (clone $basePeriodo)->count();
+
+        $verificados = (clone $basePeriodo)
+            ->whereRaw("UPPER(TRIM(constatado_actual)) = 'CENSADO'")
             ->count();
-            
+
         $pendientes = $totalActivos - $verificados;
         $porcentajeAvance = $totalActivos > 0 ? round(($verificados / $totalActivos) * 100, 1) : 0;
 
-        $alertasMovimiento = DB::table('v_bd_tabla_master')
-            ->where('anio_auditoria', $anioSeleccionado)
-            ->where(function($q) {
-                $q->where('alerta_movimiento', 'ILIKE', '%REUBICADO%')
-                ->orWhere('alerta_movimiento', 'ILIKE', '%ALERTA%');
-            })
+        $noLocalizados = (clone $basePeriodo)
+            ->whereRaw("UPPER(TRIM(constatado_actual)) IN ('NO LOCALIZADO', 'PENDIENTE')")
+            ->count();
+
+        $alertasMovimiento = (clone $basePeriodo)
+            ->whereRaw("UPPER(TRIM(alerta_movimiento)) IN ('REUBICADO', 'ALTA NUEVA', 'NUEVO REGISTRO')")
+            ->count();
+
+        $reubicados = (clone $basePeriodo)
+            ->whereRaw("UPPER(TRIM(alerta_movimiento)) = 'REUBICADO'")
+            ->count();
+
+        $altasNuevas = (clone $basePeriodo)
+            ->whereRaw("UPPER(TRIM(alerta_movimiento)) IN ('ALTA NUEVA', 'NUEVO REGISTRO')")
+            ->count();
+
+        $estadoCritico = (clone $basePeriodo)
+            ->whereRaw("UPPER(TRIM(estado)) IN ('MALO', 'DETERIORADO', 'BAJA', 'INOPERATIVO')")
             ->count();
 
         // 5. Gráfico de Ubicaciones (Consulta optimizada)
@@ -141,7 +180,11 @@ class AdminController extends Controller
             'totalActivos',
             'verificados',
             'pendientes',
+            'noLocalizados',
             'alertasMovimiento',
+            'reubicados',
+            'altasNuevas',
+            'estadoCritico',
             'porcentajeAvance',
             'chartUbiLabels',
             'chartUbiVerificados',
@@ -156,6 +199,38 @@ class AdminController extends Controller
             'marcas',
             'estados'
         ));
+    }
+
+    /**
+     * Resuelve el mod_id apropiado sin mutar modelos compartidos por otros activos.
+     */
+    private function resolveMarcaModelo(?int $marId, ?int $modId, ?int $fallbackModId = null): ?int
+    {
+        if ($marId) {
+            if ($modId) {
+                $modelo = DB::table('mod_modelos')->where('mod_id', $modId)->first();
+                if ($modelo && (int) $modelo->mar_id === $marId) {
+                    return $modId;
+                }
+                $nombreMod = $modelo ? $modelo->mod_nombre : 'SIN MODELO';
+            } else {
+                $nombreMod = 'SIN MODELO';
+            }
+
+            $existente = DB::table('mod_modelos')
+                ->where('mar_id', $marId)
+                ->where('mod_nombre', 'ILIKE', $nombreMod)
+                ->first();
+
+            return $existente
+                ? $existente->mod_id
+                : DB::table('mod_modelos')->insertGetId([
+                    'mod_nombre' => $nombreMod,
+                    'mar_id' => $marId,
+                ], 'mod_id');
+        }
+
+        return $modId ?: $fallbackModId;
     }
 
     /**
@@ -179,33 +254,40 @@ class AdminController extends Controller
 
             $items = $response->json();
 
+            if (!is_array($items)) {
+                throw new \Exception('La respuesta de Google Sheets no tiene un formato JSON válido.');
+            }
+
             if (isset($items['status']) && $items['status'] === 'error') {
-                throw new \Exception('Error en Apps Script: ' . $items['message']);
+                throw new \Exception('Error en Apps Script: ' . ($items['message'] ?? 'Error desconocido'));
+            }
+
+            if (isset($items['data']) && is_array($items['data'])) {
+                $items = $items['data'];
             }
 
             foreach ($items as $item) {
-                if (empty($item['codigo'])) {
+                if (!is_array($item) || empty($item['codigo'])) {
                     continue; 
                 }
 
                 DB::table('bd_staging_censo')->insert([
                     'stg_orden' => !empty($item['orden']) ? (int) $item['orden'] : null,
-                    'codigo_patrimonial' => (string) $item['codigo'],
-                    'denominacion' => !empty($item['denominacion']) ? (string) $item['denominacion'] : 'SIN DENOMINACION',
+                    'codigo_patrimonial' => trim((string) $item['codigo']),
+                    'denominacion' => !empty($item['denominacion']) ? trim((string) $item['denominacion']) : 'SIN DENOMINACION',
                     'marca' => $item['marca'] ?? '',
                     'modelo' => $item['modelo'] ?? '',
                     'tipo' => $item['tipo'] ?? '',
                     'color' => $item['color'] ?? '',
                     'serie' => $item['serie'] ?? '',
-                    'dimensiones' => $item['dimensiones'] ?? 'SIN DIMENSIONES',
+                    'dimensiones' => !empty($item['dimensiones']) ? $item['dimensiones'] : 'SIN DIMENSIONES',
                     'fecha_censo' => !empty($item['fecha']) ? $item['fecha'] : now()->toDateString(),
                     'anio_auditoria' => !empty($item['anio_auditoria']) ? (int) $item['anio_auditoria'] : (int) date('Y'),
-                    'estado' => $item['estado'] ?? 'BUENO',
-                    'constatado_actual' => $item['constatado_actual'] ?? 'CENSADO',
-                    'alerta_movimiento' => $item['alerta_movimiento'] ?? 'SIN VARIACIÓN',
-                    'ubicacion' => $item['ubicacion'] ?? 'GENERAL',
-                    'observaciones' => $item['observaciones'] ?? '',
-                    'dni_auditor' => $item['dni_auditor'] ?? 'SISTEMA',
+                    'estado' => !empty($item['estado']) ? $item['estado'] : 'BUENO',
+                    'constatado_actual' => !empty($item['constatado_actual']) ? $item['constatado_actual'] : 'CENSADO',
+                    'alerta_movimiento' => !empty($item['alerta_movimiento']) ? $item['alerta_movimiento'] : 'SIN VARIACIÓN',
+                    'ubicacion' => !empty($item['ubicacion']) ? $item['ubicacion'] : 'GENERAL',
+                    'dni_auditor' => !empty($item['dni_auditor']) ? $item['dni_auditor'] : 'SISTEMA',
                     'creado_en' => now(),
                 ]);
             }
@@ -215,7 +297,7 @@ class AdminController extends Controller
 
         } catch (\Exception $e) {
             DB::rollBack();
-            dd("Fallo SQL al JALAR los datos:", $e->getMessage()); 
+            return back()->with('error', 'Error al sincronizar con Google Sheets: ' . $e->getMessage());
         }
     }
 
@@ -230,13 +312,16 @@ class AdminController extends Controller
             $registros = DB::table('bd_staging_censo')->get();
 
             if ($registros->isEmpty()) {
+                DB::rollBack();
                 return back()->with('error', 'No hay datos en el lote para aprobar.');
             }
 
             $cacheCensos = []; 
 
             foreach ($registros as $reg) {
-                $anio = $reg->anio_auditoria ?? date('Y', strtotime($reg->fecha_censo ?? now()));
+                $anio = !empty($reg->anio_auditoria)
+                    ? (int) $reg->anio_auditoria
+                    : (int) date('Y', strtotime($reg->fecha_censo ?? now()));
 
                 if (!isset($cacheCensos[$anio])) {
                     $periodo = DB::table('bd_periodos_fiscales')->where('per_anio', $anio)->first();
@@ -259,44 +344,49 @@ class AdminController extends Controller
 
                 $cer_id = $cacheCensos[$anio];
 
-                $mar_nombre = trim($reg->marca) ?: 'SIN MARCA';
+                $mar_nombre = trim((string) $reg->marca) ?: 'SIN MARCA';
                 $marca = DB::table('mar_marcas')->where('mar_nombre', 'ILIKE', $mar_nombre)->first();
                 $mar_id = $marca ? $marca->mar_id : DB::table('mar_marcas')->insertGetId(['mar_nombre' => $mar_nombre], 'mar_id');
 
-                $mod_nombre = trim($reg->modelo) ?: 'SIN MODELO';
+                $mod_nombre = trim((string) $reg->modelo) ?: 'SIN MODELO';
                 $modelo = DB::table('mod_modelos')->where('mod_nombre', 'ILIKE', $mod_nombre)->where('mar_id', $mar_id)->first();
                 $mod_id = $modelo ? $modelo->mod_id : DB::table('mod_modelos')->insertGetId(['mod_nombre' => $mod_nombre, 'mar_id' => $mar_id], 'mod_id');
 
-                $col_nombre = trim($reg->color) ?: 'SIN COLOR';
+                $col_nombre = trim((string) $reg->color) ?: 'SIN COLOR';
                 $color = DB::table('col_colores')->where('col_nombre', 'ILIKE', $col_nombre)->first();
                 $col_id = $color ? $color->col_id : DB::table('col_colores')->insertGetId(['col_nombre' => $col_nombre], 'col_id');
 
-                $cla_nombre = trim($reg->tipo) ?: 'SIN TIPO';
+                $cla_nombre = trim((string) $reg->tipo) ?: 'SIN TIPO';
                 $clasificador = DB::table('sla_clasificadores')->where('cla_descripcion', 'ILIKE', $cla_nombre)->first();
                 $cla_id = $clasificador ? $clasificador->cla_id : DB::table('sla_clasificadores')->insertGetId(['cla_descripcion' => $cla_nombre], 'cla_id');
 
-                $ubi_nombre = trim($reg->ubicacion) ?: 'GENERAL';
+                $ubi_nombre = trim((string) $reg->ubicacion) ?: 'GENERAL';
                 $ubicacion = DB::table('bd_ubicaciones')->where('ubi_nombre', 'ILIKE', $ubi_nombre)->first();
                 $ubi_id = $ubicacion ? $ubicacion->ubi_id : DB::table('bd_ubicaciones')->insertGetId([
                     'ubi_nombre' => $ubi_nombre,
                     'ubi_codigo' => uniqid('U-') 
                 ], 'ubi_id');
 
-                $est_nombre = trim($reg->estado) ?: 'BUENO';
+                $est_nombre = trim((string) $reg->estado) ?: 'BUENO';
                 $estado = DB::table('bd_estados_fisicos')->where('est_nombre', 'ILIKE', $est_nombre)->first();
                 $est_id = $estado ? $estado->est_id : DB::table('bd_estados_fisicos')->insertGetId(['est_nombre' => $est_nombre], 'est_id');
 
+                $datosMaestro = [
+                    'act_denominacion' => $reg->denominacion ?: 'SIN DENOMINACION',
+                    'act_serie' => $reg->serie,
+                    'act_dimensiones' => $reg->dimensiones,
+                    'mod_id' => $mod_id,
+                    'col_id' => $col_id,
+                    'cla_id' => $cla_id,
+                    'updated_at' => now(),
+                ];
+                if ($reg->stg_orden !== null) {
+                    $datosMaestro['act_orden'] = $reg->stg_orden;
+                }
+
                 DB::table('bd_activos_maestro')->updateOrInsert(
                     ['act_codigo' => $reg->codigo_patrimonial],
-                    [
-                        'act_denominacion' => $reg->denominacion,
-                        'act_serie' => $reg->serie,
-                        'act_dimensiones' => $reg->dimensiones,
-                        'mod_id' => $mod_id,
-                        'col_id' => $col_id,
-                        'cla_id' => $cla_id,
-                        'updated_at' => now(),
-                    ]
+                    $datosMaestro
                 );
 
                 $activo = DB::table('bd_activos_maestro')->where('act_codigo', $reg->codigo_patrimonial)->first();
@@ -319,7 +409,7 @@ class AdminController extends Controller
 
         } catch (\Exception $e) {
             DB::rollBack();
-            dd("Error de Normalización:", $e->getMessage(), "Línea: " . $e->getLine());
+            return back()->with('error', 'Error al aprobar el lote: ' . $e->getMessage());
         }
     }
 
@@ -362,6 +452,13 @@ class AdminController extends Controller
             'denominacion' => 'required|string|max:255',
             'serie'        => 'nullable|string|max:100',
             'dimensiones'  => 'nullable|string|max:100',
+            'mar_id'       => 'nullable|integer',
+            'mod_id'       => 'nullable|integer',
+            'col_id'       => 'nullable|integer',
+            'cla_id'       => 'nullable|integer',
+            'est_id'       => 'nullable|integer',
+            'ubi_id'       => 'nullable|integer',
+            'per_id'       => 'nullable|integer',
         ]);
 
         try {
@@ -370,37 +467,35 @@ class AdminController extends Controller
             $activo = DB::table('bd_activos_maestro')->where('act_codigo', $codigo)->first();
 
             if (!$activo) {
+                DB::rollBack();
                 return back()->with('error', "No se encontró el activo con código {$codigo}.");
             }
 
-            // 1. Verificar relación Marca -> Modelo si el usuario cambió la marca
-            $modId = $request->input('mod_id') ?: $activo->mod_id;
-            if ($request->filled('mar_id') && $modId) {
-                DB::table('mod_modelos')
-                    ->where('mod_id', $modId)
-                    ->update(['mar_id' => $request->input('mar_id')]);
-            }
+            // 1. Resolver Marca -> Modelo sin alterar registros compartidos en mod_modelos
+            $marId = $request->filled('mar_id') ? (int) $request->input('mar_id') : null;
+            $modInput = $request->filled('mod_id') ? (int) $request->input('mod_id') : null;
+            $modId = $this->resolveMarcaModelo($marId, $modInput, $activo->mod_id);
 
             // 2. Actualizar datos maestros en bd_activos_maestro
             DB::table('bd_activos_maestro')
                 ->where('act_id', $activo->act_id)
                 ->update([
                     'act_denominacion' => strtoupper(trim($request->input('denominacion'))),
-                    'act_serie'        => strtoupper(trim($request->input('serie', 'SIN SERIE'))),
-                    'act_dimensiones'  => strtoupper(trim($request->input('dimensiones', 'SIN DIMENSIONES'))),
+                    'act_serie'        => $request->filled('serie') ? strtoupper(trim($request->input('serie'))) : 'SIN SERIE',
+                    'act_dimensiones'  => $request->filled('dimensiones') ? strtoupper(trim($request->input('dimensiones'))) : 'SIN DIMENSIONES',
                     'mod_id'           => $modId,
-                    'col_id'           => $request->input('col_id') ?: $activo->col_id,
-                    'cla_id'           => $request->input('cla_id') ?: $activo->cla_id,
+                    'col_id'           => $request->filled('col_id') ? (int) $request->input('col_id') : $activo->col_id,
+                    'cla_id'           => $request->filled('cla_id') ? (int) $request->input('cla_id') : $activo->cla_id,
                     'updated_at'       => now(),
                 ]);
 
             // 3. Actualizar datos de ubicación, estado físico y constatación en bd_censo_campo
             $datosCenso = [];
             if ($request->filled('est_id')) {
-                $datosCenso['est_id'] = $request->input('est_id');
+                $datosCenso['est_id'] = (int) $request->input('est_id');
             }
             if ($request->filled('ubi_id')) {
-                $datosCenso['ubi_id'] = $request->input('ubi_id');
+                $datosCenso['ubi_id'] = (int) $request->input('ubi_id');
             }
             if ($request->filled('constatado_actual')) {
                 $datosCenso['cdk_estado_limpieza'] = strtoupper(trim($request->input('constatado_actual')));
@@ -410,9 +505,23 @@ class AdminController extends Controller
             }
 
             if (!empty($datosCenso)) {
-                DB::table('bd_censo_campo')
-                    ->where('act_id', $activo->act_id)
-                    ->update($datosCenso);
+                $cerId = null;
+                if ($request->filled('per_id')) {
+                    $cerId = DB::table('cen_censos')
+                        ->where('per_id', (int) $request->input('per_id'))
+                        ->value('cer_id');
+                }
+
+                if ($cerId) {
+                    DB::table('bd_censo_campo')->updateOrInsert(
+                        ['cer_id' => $cerId, 'act_id' => $activo->act_id],
+                        $datosCenso
+                    );
+                } else {
+                    DB::table('bd_censo_campo')
+                        ->where('act_id', $activo->act_id)
+                        ->update($datosCenso);
+                }
             }
 
             // 4. Registrar la modificación completa en la bitácora de trazabilidad
@@ -441,6 +550,7 @@ class AdminController extends Controller
         $request->validate([
             'codigo_patrimonial' => 'required|string|unique:bd_activos_maestro,act_codigo|max:50',
             'denominacion' => 'required|string|max:255',
+            'mar_id' => 'nullable|integer',
             'mod_id' => 'nullable|integer',
             'col_id' => 'nullable|integer',
             'cla_id' => 'nullable|integer',
@@ -453,17 +563,20 @@ class AdminController extends Controller
         try {
             DB::beginTransaction();
 
-            $codigo = $request->input('codigo_patrimonial');
+            $codigo = strtoupper(trim($request->input('codigo_patrimonial')));
+            $marId = $request->filled('mar_id') ? (int) $request->input('mar_id') : null;
+            $modInput = $request->filled('mod_id') ? (int) $request->input('mod_id') : null;
+            $modId = $this->resolveMarcaModelo($marId, $modInput);
 
             $act_id = DB::table('bd_activos_maestro')->insertGetId([
                 'act_codigo' => $codigo,
-                'act_denominacion' => $request->input('denominacion'),
-                'act_serie' => $request->input('serie', 'SIN SERIE'),
-                'act_dimensiones' => $request->input('dimensiones', 'SIN DIMENSIONES'),
-                'mod_id' => $request->input('mod_id'),
-                'col_id' => $request->input('col_id'),
-                'cla_id' => $request->input('cla_id'),
-                'act_es_temporal' => $request->input('es_temporal', 0),
+                'act_denominacion' => strtoupper(trim($request->input('denominacion'))),
+                'act_serie' => $request->filled('serie') ? strtoupper(trim($request->input('serie'))) : 'SIN SERIE',
+                'act_dimensiones' => $request->filled('dimensiones') ? strtoupper(trim($request->input('dimensiones'))) : 'SIN DIMENSIONES',
+                'mod_id' => $modId,
+                'col_id' => $request->filled('col_id') ? (int) $request->input('col_id') : null,
+                'cla_id' => $request->filled('cla_id') ? (int) $request->input('cla_id') : null,
+                'act_es_temporal' => (int) $request->input('es_temporal', 0),
                 'created_at' => now(),
                 'updated_at' => now(),
             ], 'act_id');
@@ -476,7 +589,7 @@ class AdminController extends Controller
                 'created_at' => now(),
             ]);
 
-            $periodo = DB::table('bd_periodos_fiscales')->where('per_cerrado', 0)->first();
+            $periodo = DB::table('bd_periodos_fiscales')->where('per_cerrado', 0)->orderBy('per_anio', 'desc')->first();
             
             if ($periodo) {
                 $censo = DB::table('cen_censos')->where('per_id', $periodo->per_id)->first();
@@ -490,8 +603,8 @@ class AdminController extends Controller
                 DB::table('bd_censo_campo')->insert([
                     'cer_id' => $cer_id,
                     'act_id' => $act_id,
-                    'est_id' => $request->input('est_id'),
-                    'ubi_id' => $request->input('ubi_id'),
+                    'est_id' => $request->filled('est_id') ? (int) $request->input('est_id') : null,
+                    'ubi_id' => $request->filled('ubi_id') ? (int) $request->input('ubi_id') : null,
                     'cdk_estado_limpieza' => 'CENSADO',
                     'cdk_etiqueta_estado' => 'NUEVO REGISTRO'
                 ]);
@@ -523,16 +636,38 @@ class AdminController extends Controller
 
     public function usuariosStore(Request $request)
     {
+        $dni = $request->input('dni') ?? $request->input('usu_dni');
+        $nombres = $request->input('nombres') ?? $request->input('usu_nombres');
+        $apellidos = $request->input('apellidos') ?? $request->input('usu_apellidos');
+        $correo = $request->input('correo') ?? $request->input('usu_correo');
+
+        $request->merge([
+            'usu_dni' => $dni,
+            'usu_nombres' => $nombres,
+            'usu_apellidos' => $apellidos,
+            'usu_correo' => $correo,
+        ]);
+
+        $request->validate([
+            'usu_dni' => 'required|string|max:20|unique:bd_usuarios,usu_dni',
+            'usu_nombres' => 'required|string|max:100',
+            'usu_apellidos' => 'required|string|max:100',
+            'usu_correo' => 'required|email|max:150|unique:bd_usuarios,usu_correo',
+            'password' => 'required|string|min:4',
+            'rol_id' => 'required|integer|exists:bd_roles,rol_id',
+        ]);
+
         try {
             DB::table('bd_usuarios')->insert([
-                'usu_dni' => $request->input('dni') ?? $request->input('usu_dni'),
-                'usu_nombres' => $request->input('nombres') ?? $request->input('usu_nombres'),
-                'usu_apellidos' => $request->input('apellidos') ?? $request->input('usu_apellidos'),
-                'usu_correo' => $request->input('correo') ?? $request->input('usu_correo'),
-                'password' => bcrypt($request->input('password') ?? '12345678'), 
-                'rol_id' => $request->input('rol_id') ?? 2, 
+                'usu_dni' => trim($dni),
+                'usu_nombres' => trim($nombres),
+                'usu_apellidos' => trim($apellidos),
+                'usu_correo' => trim($correo),
+                'password' => bcrypt($request->input('password')),
+                'rol_id' => (int) $request->input('rol_id'),
                 'usu_activo' => 1,
                 'created_at' => now(),
+                'updated_at' => now(),
             ]);
 
             return back()->with('success', '¡Usuario registrado correctamente!');
@@ -547,14 +682,40 @@ class AdminController extends Controller
      */
     public function usuariosUpdate(Request $request, $id)
     {
+        $dni = $request->input('dni') ?? $request->input('usu_dni');
+        $nombres = $request->input('nombres') ?? $request->input('usu_nombres');
+        $apellidos = $request->input('apellidos') ?? $request->input('usu_apellidos');
+        $correo = $request->input('correo') ?? $request->input('usu_correo');
+
+        $request->merge([
+            'usu_dni' => $dni,
+            'usu_nombres' => $nombres,
+            'usu_apellidos' => $apellidos,
+            'usu_correo' => $correo,
+        ]);
+
+        $request->validate([
+            'usu_dni' => "required|string|max:20|unique:bd_usuarios,usu_dni,{$id},usu_id",
+            'usu_nombres' => 'required|string|max:100',
+            'usu_apellidos' => 'required|string|max:100',
+            'usu_correo' => "required|email|max:150|unique:bd_usuarios,usu_correo,{$id},usu_id",
+            'password' => 'nullable|string|min:4',
+            'rol_id' => 'required|integer|exists:bd_roles,rol_id',
+        ]);
+
         try {
             $datosActualizacion = [
-                'usu_dni' => $request->input('dni') ?? $request->input('usu_dni'),
-                'usu_nombres' => $request->input('nombres') ?? $request->input('usu_nombres'),
-                'usu_apellidos' => $request->input('apellidos') ?? $request->input('usu_apellidos'),
-                'usu_correo' => $request->input('correo') ?? $request->input('usu_correo'),
-                'rol_id' => $request->input('rol_id'),
+                'usu_dni' => trim($dni),
+                'usu_nombres' => trim($nombres),
+                'usu_apellidos' => trim($apellidos),
+                'usu_correo' => trim($correo),
+                'rol_id' => (int) $request->input('rol_id'),
+                'updated_at' => now(),
             ];
+
+            if (!auth()->check() || auth()->id() != $id) {
+                $datosActualizacion['usu_activo'] = $request->has('usu_activo') ? 1 : 0;
+            }
 
             if ($request->filled('password')) {
                 $datosActualizacion['password'] = bcrypt($request->input('password'));
@@ -569,49 +730,6 @@ class AdminController extends Controller
         } catch (\Exception $e) {
             return back()->with('error', 'Error al actualizar el usuario: ' . $e->getMessage());
         }
-    }
-
-    public function dashboardIndex()
-    {
-        $totalActivos = DB::table('bd_activos_maestro')->count();
-
-        $activosVerificados = DB::table('cen_censos')
-            ->whereYear('cer_fecha', 2026)
-            ->distinct('act_id')
-            ->count('act_id');
-
-        $cobertura = $totalActivos > 0 ? round(($activosVerificados / $totalActivos) * 100) : 0;
-        $pendientes = $totalActivos - $activosVerificados;
-
-        $alertasNoEncontradas = DB::table('aud_bitacora_trazabilidad')
-            ->where('aud_accion', 'NO_ENCONTRADO')
-            ->count();
-
-        $alertasMovimiento = DB::table('aud_bitacora_trazabilidad')
-            ->where('aud_accion', 'CAMBIO_UBICACION')
-            ->count();
-
-        $detalleAlertas = DB::table('aud_bitacora_trazabilidad')
-            ->join('bd_activos_maestro', 'aud_bitacora_trazabilidad.act_id', '=', 'bd_activos_maestro.act_id')
-            ->select(
-                'bd_activos_maestro.act_codigo as codigo',
-                'bd_activos_maestro.act_denominacion as activo',
-                'aud_bitacora_trazabilidad.aud_detalle as movimiento',
-                'aud_bitacora_trazabilidad.created_at as fecha'
-            )
-            ->orderBy('aud_bitacora_trazabilidad.created_at', 'desc')
-            ->limit(5)
-            ->get();
-
-        return view('admin.dashboard', compact(
-            'totalActivos',
-            'activosVerificados',
-            'cobertura',
-            'pendientes',
-            'alertasNoEncontradas',
-            'alertasMovimiento',
-            'detalleAlertas'
-        ));
     }
 
     /**
@@ -680,6 +798,9 @@ class AdminController extends Controller
         try {
             if ($tipo === 'denominacion') {
                 $viejoNombre = $request->input('viejo_nombre');
+                if (empty($viejoNombre)) {
+                    return back()->with('error', 'Falta la denominación original a actualizar.');
+                }
                 DB::table('bd_activos_maestro')
                     ->where('act_denominacion', $viejoNombre)
                     ->update(['act_denominacion' => $nuevoNombre, 'updated_at' => now()]);
@@ -691,6 +812,10 @@ class AdminController extends Controller
                 DB::table('sla_clasificadores')->where('cla_id', $id)->update(['cla_descripcion' => $nuevoNombre]);
             } elseif ($tipo === 'ubicacion') {
                 DB::table('bd_ubicaciones')->where('ubi_id', $id)->update(['ubi_nombre' => $nuevoNombre]);
+            } elseif ($tipo === 'estado') {
+                DB::table('bd_estados_fisicos')->where('est_id', $id)->update(['est_nombre' => $nuevoNombre]);
+            } else {
+                return back()->with('error', 'Tipo de catálogo no válido.');
             }
 
             return back()->with('success', '¡Registro actualizado exitosamente!');
@@ -747,16 +872,17 @@ class AdminController extends Controller
     }
 
     /**
-     * Procesa los filtros y muestra la vista de impresión/PDF nativa.
+     * Construye la consulta filtrada y las columnas permitidas para reportes.
      */
-    public function reportesGenerar(Request $request)
+    private function prepararDatosReporte(Request $request): array
     {
         $query = DB::table('v_bd_tabla_master');
 
-        // 1. Aplicar filtros dinámicos seleccionados por el usuario
         if ($request->filled('periodo')) {
             $anio = DB::table('bd_periodos_fiscales')->where('per_id', $request->input('periodo'))->value('per_anio');
-            $query->where('anio_auditoria', $anio);
+            if ($anio !== null) {
+                $query->where('anio_auditoria', $anio);
+            }
         }
         if ($request->filled('ubicacion')) {
             $query->where('ubicacion', $request->input('ubicacion'));
@@ -774,14 +900,37 @@ class AdminController extends Controller
             $query->where('alerta_movimiento', $request->input('alerta'));
         }
 
-        $registros = $query->get();
-        $columnasSeleccionadas = $request->input('columnas', [
-            'codigo_patrimonial', 'denominacion', 'marca', 'serie', 'ubicacion', 'estado', 'constatado_actual'
-        ]);
-        
+        $columnasPermitidas = [
+            'codigo_patrimonial', 'denominacion', 'marca', 'modelo', 'serie',
+            'color', 'tipo', 'dimensiones', 'ubicacion', 'estado',
+            'constatado_actual', 'alerta_movimiento',
+        ];
+        $defaultCols = [
+            'codigo_patrimonial', 'denominacion', 'marca', 'serie', 'ubicacion', 'estado', 'constatado_actual',
+        ];
+
+        $columnasInput = $request->input('columnas', $defaultCols);
+        $columnasSeleccionadas = array_values(array_intersect(
+            is_array($columnasInput) ? $columnasInput : $defaultCols,
+            $columnasPermitidas
+        ));
+        if (empty($columnasSeleccionadas)) {
+            $columnasSeleccionadas = $defaultCols;
+        }
+
+        $registros = $query->orderBy('codigo_patrimonial', 'asc')->get();
+
+        return [$registros, $columnasSeleccionadas];
+    }
+
+    /**
+     * Procesa los filtros y muestra la vista de impresión/PDF nativa o exporta a CSV.
+     */
+    public function reportesGenerar(Request $request)
+    {
+        [$registros, $columnasSeleccionadas] = $this->prepararDatosReporte($request);
         $formato = $request->input('formato', 'pantalla');
 
-        // Si el usuario elige exportar a Excel / CSV
         if ($formato === 'excel') {
             $filename = "reporte_patrimonial_" . date('Y-m-d') . ".csv";
             $headers = [
@@ -795,8 +944,12 @@ class AdminController extends Controller
             $callback = function() use ($registros, $columnasSeleccionadas) {
                 $file = fopen('php://output', 'w');
                 fprintf($file, chr(0xEF).chr(0xBB).chr(0xBF)); // Soporte tildes UTF-8 Excel
-                
-                fputcsv($file, array_map('ucfirst', $columnasSeleccionadas), ';');
+
+                $encabezados = array_map(
+                    fn ($col) => ucwords(str_replace('_', ' ', $col)),
+                    $columnasSeleccionadas
+                );
+                fputcsv($file, $encabezados, ';');
 
                 foreach ($registros as $reg) {
                     $fila = [];
@@ -811,13 +964,32 @@ class AdminController extends Controller
             return response()->stream($callback, 200, $headers);
         }
 
-        // Si elige Vista Previa / Guardar PDF (Nativo mediante motor del navegador)
         return view('admin.reportes_print', compact('registros', 'columnasSeleccionadas'));
+    }
+
+    /**
+     * Descarga el reporte directamente como archivo PDF usando DomPDF.
+     */
+    public function generarReportePdf(Request $request)
+    {
+        [$registros, $columnasSeleccionadas] = $this->prepararDatosReporte($request);
+        $isPdf = true;
+
+        $pdf = Pdf::loadView('admin.reportes_print', compact('registros', 'columnasSeleccionadas', 'isPdf'))
+            ->setPaper('a4', 'landscape');
+
+        return $pdf->download('reporte_patrimonial_' . date('Y-m-d') . '.pdf');
     }
     
     public function validarPatrimonioIndex(Request $request)
     {
         $resultadosValidacion = null;
+
+        if ($request->isMethod('post')) {
+            $request->validate([
+                'archivo_csv' => 'required|file|mimes:csv,txt|max:10240',
+            ]);
+        }
 
         if ($request->hasFile('archivo_csv')) {
             $file = $request->file('archivo_csv');
@@ -826,126 +998,156 @@ class AdminController extends Controller
             $errores = [];
             
             if (($handle = fopen($file->getRealPath(), 'r')) !== FALSE) {
-                $header = fgetcsv($handle, 1000, ","); // Leer cabeceras del CSV
+                // Detectar delimitador (coma o punto y coma) de la primera línea
+                $primeraLinea = fgets($handle);
+                rewind($handle);
+                $delimitador = (substr_count((string) $primeraLinea, ';') > substr_count((string) $primeraLinea, ',')) ? ';' : ',';
+
+                $header = fgetcsv($handle, 0, $delimitador);
+                if ($header === false || empty($header)) {
+                    fclose($handle);
+                    return back()->with('error', 'El archivo CSV está vacío o no tiene cabeceras válidas.');
+                }
                 
                 // Normalizamos cabeceras (minúsculas y sin espacios)
                 $header = array_map(function($h) {
-                    return strtolower(trim(str_replace("\xEF\xBB\xBF", "", $h))); // Remueve BOM si existe
+                    return strtolower(trim(str_replace("\xEF\xBB\xBF", "", (string) $h)));
                 }, $header);
 
-                while (($data = fgetcsv($handle, 1000, ",")) !== FALSE) {
-                    if (count($data) >= count($header)) {
-                        $fila = array_combine(array_slice($header, 0, count($data)), $data);
+                $periodoActivoId = DB::table('bd_periodos_fiscales')->where('per_cerrado', 0)->orderBy('per_anio', 'desc')->value('per_id');
+                $cerActivoId = $periodoActivoId
+                    ? DB::table('cen_censos')->where('per_id', $periodoActivoId)->value('cer_id')
+                    : null;
+
+                while (($data = fgetcsv($handle, 0, $delimitador)) !== FALSE) {
+                    // Saltar filas completamente vacías
+                    if ($data === [null] || count(array_filter($data, fn ($v) => trim((string) $v) !== '')) === 0) {
+                        continue;
+                    }
+
+                    if (count($data) < count($header)) {
                         $totalFilas++;
+                        $errores[] = "Fila {$totalFilas}: Número insuficiente de columnas.";
+                        continue;
+                    }
 
-                        $codigo = trim($fila['codigo_patrimonial'] ?? '');
-                        
-                        if (empty($codigo)) {
-                            $errores[] = "Fila {$totalFilas}: El código patrimonial está vacío en el CSV.";
-                            continue;
-                        }
+                    $fila = array_combine($header, array_slice($data, 0, count($header)));
+                    $totalFilas++;
 
-                        // Buscar el activo en el padrón maestro
-                        $activoBD = DB::table('bd_activos_maestro')->where('act_codigo', $codigo)->first();
+                    $codigo = trim($fila['codigo_patrimonial'] ?? '');
+                    
+                    if (empty($codigo)) {
+                        $errores[] = "Fila {$totalFilas}: El código patrimonial está vacío en el CSV.";
+                        continue;
+                    }
 
-                        if (!$activoBD) {
-                            $errores[] = "Fila {$totalFilas}: El código '{$codigo}' no existe en el padrón maestro.";
-                        } else {
-                            try {
-                                DB::beginTransaction();
+                    // Buscar el activo en el padrón maestro
+                    $activoBD = DB::table('bd_activos_maestro')->where('act_codigo', $codigo)->first();
 
-                                // Preparamos los datos nuevos del CSV (SIN MODIFICAR LA DENOMINACIÓN)
-                                $nuevaSerie = strtoupper(trim($fila['serie'] ?? $activoBD->act_serie));
-                                $nuevaMarca = strtoupper(trim($fila['marca'] ?? ''));
-                                $nuevoModelo = strtoupper(trim($fila['modelo'] ?? ''));
-                                $nuevoColor = strtoupper(trim($fila['color'] ?? ''));
-                                $nuevaUbicacion = strtoupper(trim($fila['ubicacion'] ?? ''));
-                                $nuevoEstado = strtoupper(trim($fila['estado'] ?? ''));
+                    if (!$activoBD) {
+                        $errores[] = "Fila {$totalFilas}: El código '{$codigo}' no existe en el padrón maestro.";
+                    } else {
+                        try {
+                            DB::beginTransaction();
 
-                                // 1. Obtener la marca a través del modelo actual del activo (si existe)
-                                $modeloActual = DB::table('mod_modelos')->where('mod_id', $activoBD->mod_id)->first();
-                                $marId = $modeloActual ? $modeloActual->mar_id : null;
+                            // Preparamos los datos nuevos del CSV (SIN MODIFICAR LA DENOMINACIÓN)
+                            $serieCsv = trim($fila['serie'] ?? '');
+                            $nuevaSerie = $serieCsv !== '' ? strtoupper($serieCsv) : $activoBD->act_serie;
+                            $nuevaMarca = strtoupper(trim($fila['marca'] ?? ''));
+                            $nuevoModelo = strtoupper(trim($fila['modelo'] ?? ''));
+                            $nuevoColor = strtoupper(trim($fila['color'] ?? ''));
+                            $nuevaUbicacion = strtoupper(trim($fila['ubicacion'] ?? ''));
+                            $nuevoEstado = strtoupper(trim($fila['estado'] ?? ''));
 
-                                if (!empty($nuevaMarca)) {
-                                    $m = DB::table('mar_marcas')->where('mar_nombre', 'ILIKE', $nuevaMarca)->first();
-                                    $marId = $m ? $m->mar_id : DB::table('mar_marcas')->insertGetId(['mar_nombre' => $nuevaMarca], 'mar_id');
-                                }
+                            // 1. Obtener la marca a través del modelo actual del activo (si existe)
+                            $modeloActual = $activoBD->mod_id ? DB::table('mod_modelos')->where('mod_id', $activoBD->mod_id)->first() : null;
+                            $marId = $modeloActual ? $modeloActual->mar_id : null;
 
-                                $modId = $activoBD->mod_id;
-                                if (!empty($nuevoModelo) || $marId !== ($modeloActual ? $modeloActual->mar_id : null)) {
-                                    $nombreMod = !empty($nuevoModelo) ? $nuevoModelo : ($modeloActual ? $modeloActual->mod_nombre : 'SIN MODELO');
-                                    
-                                    $mo = DB::table('mod_modelos')
-                                        ->where('mod_nombre', 'ILIKE', $nombreMod)
-                                        ->where('mar_id', $marId)
-                                        ->first();
-                                        
-                                    $modId = $mo ? $mo->mod_id : DB::table('mod_modelos')->insertGetId([
-                                        'mod_nombre' => $nombreMod, 
-                                        'mar_id' => $marId
-                                    ], 'mod_id');
-                                }
+                            if (!empty($nuevaMarca)) {
+                                $m = DB::table('mar_marcas')->where('mar_nombre', 'ILIKE', $nuevaMarca)->first();
+                                $marId = $m ? $m->mar_id : DB::table('mar_marcas')->insertGetId(['mar_nombre' => $nuevaMarca], 'mar_id');
+                            }
 
-                                $colId = $activoBD->col_id;
-                                if (!empty($nuevoColor)) {
-                                    $c = DB::table('col_colores')->where('col_nombre', 'ILIKE', $nuevoColor)->first();
-                                    $colId = $c ? $c->col_id : DB::table('col_colores')->insertGetId(['col_nombre' => $nuevoColor], 'col_id');
-                                }
-
-                                // Buscamos la relación transaccional actual en censo_campo
-                                $censoCampoActual = DB::table('bd_censo_campo')->where('act_id', $activoBD->act_id)->first();
-                                $ubiId = $censoCampoActual ? $censoCampoActual->ubi_id : null;
+                            $modId = $activoBD->mod_id;
+                            if (!empty($nuevoModelo) || $marId !== ($modeloActual ? $modeloActual->mar_id : null)) {
+                                $nombreMod = !empty($nuevoModelo) ? $nuevoModelo : ($modeloActual ? $modeloActual->mod_nombre : 'SIN MODELO');
                                 
-                                if (!empty($nuevaUbicacion)) {
-                                    $u = DB::table('bd_ubicaciones')->where('ubi_nombre', 'ILIKE', $nuevaUbicacion)->first();
-                                    $ubiId = $u ? $u->ubi_id : DB::table('bd_ubicaciones')->insertGetId([
-                                        'ubi_nombre' => $nuevaUbicacion, 
-                                        'ubi_codigo' => uniqid('UB-')
-                                    ], 'ubi_id');
-                                }
+                                $mo = DB::table('mod_modelos')
+                                    ->where('mod_nombre', 'ILIKE', $nombreMod)
+                                    ->when($marId !== null, fn ($q) => $q->where('mar_id', $marId), fn ($q) => $q->whereNull('mar_id'))
+                                    ->first();
+                                    
+                                $modId = $mo ? $mo->mod_id : DB::table('mod_modelos')->insertGetId([
+                                    'mod_nombre' => $nombreMod, 
+                                    'mar_id' => $marId
+                                ], 'mod_id');
+                            }
 
-                                $estId = $censoCampoActual ? $censoCampoActual->est_id : null;
-                                if (!empty($nuevoEstado)) {
-                                    $e = DB::table('bd_estados_fisicos')->where('est_nombre', 'ILIKE', $nuevoEstado)->first();
-                                    $estId = $e ? $e->est_id : DB::table('bd_estados_fisicos')->insertGetId(['est_nombre' => $nuevoEstado], 'est_id');
-                                }
+                            $colId = $activoBD->col_id;
+                            if (!empty($nuevoColor)) {
+                                $c = DB::table('col_colores')->where('col_nombre', 'ILIKE', $nuevoColor)->first();
+                                $colId = $c ? $c->col_id : DB::table('col_colores')->insertGetId(['col_nombre' => $nuevoColor], 'col_id');
+                            }
 
-                                // 2. Actualizar el padrón maestro (Respetando act_denominacion actual)
-                                DB::table('bd_activos_maestro')
-                                    ->where('act_codigo', $codigo)
-                                    ->update([
-                                        'act_serie' => $nuevaSerie,
-                                        'mod_id' => $modId,
-                                        'col_id' => $colId,
-                                        'updated_at' => now(),
-                                    ]);
+                            // Buscamos la relación transaccional actual en censo_campo (priorizando censo activo)
+                            $censoCampoQuery = DB::table('bd_censo_campo')->where('act_id', $activoBD->act_id);
+                            if ($cerActivoId) {
+                                $censoCampoActual = (clone $censoCampoQuery)->where('cer_id', $cerActivoId)->first()
+                                    ?? $censoCampoQuery->orderBy('cdc_id', 'desc')->first();
+                            } else {
+                                $censoCampoActual = $censoCampoQuery->orderBy('cdc_id', 'desc')->first();
+                            }
 
-                                // 3. Actualizar la relación transaccional de campo (ubicación y estado) si existe registro
-                                if ($censoCampoActual) {
-                                    DB::table('bd_censo_campo')
-                                        ->where('act_id', $activoBD->act_id)
-                                        ->update([
-                                            'ubi_id' => $ubiId,
-                                            'est_id' => $estId,
-                                        ]);
-                                }
+                            $ubiId = $censoCampoActual ? $censoCampoActual->ubi_id : null;
+                            if (!empty($nuevaUbicacion)) {
+                                $u = DB::table('bd_ubicaciones')->where('ubi_nombre', 'ILIKE', $nuevaUbicacion)->first();
+                                $ubiId = $u ? $u->ubi_id : DB::table('bd_ubicaciones')->insertGetId([
+                                    'ubi_nombre' => $nuevaUbicacion, 
+                                    'ubi_codigo' => uniqid('UB-')
+                                ], 'ubi_id');
+                            }
 
-                                // 4. Registrar en la bitácora de trazabilidad
-                                DB::table('aud_bitacora_trazabilidad')->insert([
-                                    'act_id' => $activoBD->act_id,
-                                    'usu_id' => auth()->id() ?? 1,
-                                    'aud_accion' => 'VALIDACION Y ACTUALIZACION CSV',
-                                    'aud_detalle' => "Datos actualizados mediante validación masiva CSV (Código: {$codigo})",
-                                    'created_at' => now(),
+                            $estId = $censoCampoActual ? $censoCampoActual->est_id : null;
+                            if (!empty($nuevoEstado)) {
+                                $e = DB::table('bd_estados_fisicos')->where('est_nombre', 'ILIKE', $nuevoEstado)->first();
+                                $estId = $e ? $e->est_id : DB::table('bd_estados_fisicos')->insertGetId(['est_nombre' => $nuevoEstado], 'est_id');
+                            }
+
+                            // 2. Actualizar el padrón maestro (Respetando act_denominacion actual)
+                            DB::table('bd_activos_maestro')
+                                ->where('act_codigo', $codigo)
+                                ->update([
+                                    'act_serie' => $nuevaSerie,
+                                    'mod_id' => $modId,
+                                    'col_id' => $colId,
+                                    'updated_at' => now(),
                                 ]);
 
-                                DB::commit();
-                                $actualizados++;
-
-                            } catch (\Exception $e) {
-                                DB::rollBack();
-                                $errores[] = "Fila {$totalFilas} (Código {$codigo}): Error al actualizar -> " . $e->getMessage();
+                            // 3. Actualizar la relación transaccional de campo (ubicación y estado) si existe registro
+                            if ($censoCampoActual) {
+                                DB::table('bd_censo_campo')
+                                    ->where('cdc_id', $censoCampoActual->cdc_id)
+                                    ->update([
+                                        'ubi_id' => $ubiId,
+                                        'est_id' => $estId,
+                                    ]);
                             }
+
+                            // 4. Registrar en la bitácora de trazabilidad
+                            DB::table('aud_bitacora_trazabilidad')->insert([
+                                'act_id' => $activoBD->act_id,
+                                'usu_id' => auth()->id() ?? 1,
+                                'aud_accion' => 'VALIDACION Y ACTUALIZACION CSV',
+                                'aud_detalle' => "Datos actualizados mediante validación masiva CSV (Código: {$codigo})",
+                                'created_at' => now(),
+                            ]);
+
+                            DB::commit();
+                            $actualizados++;
+
+                        } catch (\Exception $e) {
+                            DB::rollBack();
+                            $errores[] = "Fila {$totalFilas} (Código {$codigo}): Error al actualizar -> " . $e->getMessage();
                         }
                     }
                 }
@@ -988,14 +1190,19 @@ class AdminController extends Controller
         ]);
 
         try {
+            $activo = DB::table('bd_activos_maestro')->where('act_codigo', $codigo)->first();
+            if (!$activo) {
+                return back()->with('error', "No se encontró el activo {$codigo}.");
+            }
+
             DB::beginTransaction();
 
             DB::table('bd_activos_maestro')
-                ->where('act_codigo', $codigo)
+                ->where('act_id', $activo->act_id)
                 ->update([
                     'act_denominacion' => strtoupper(trim($request->input('denominacion'))),
-                    'act_serie' => strtoupper(trim($request->input('serie', 'SIN SERIE'))),
-                    'act_dimensiones' => strtoupper(trim($request->input('dimensiones', 'SIN DIMENSIONES'))),
+                    'act_serie' => $request->filled('serie') ? strtoupper(trim($request->input('serie'))) : 'SIN SERIE',
+                    'act_dimensiones' => $request->filled('dimensiones') ? strtoupper(trim($request->input('dimensiones'))) : 'SIN DIMENSIONES',
                     'mod_id' => $request->input('mod_id'),
                     'col_id' => $request->input('col_id'),
                     'cla_id' => $request->input('cla_id'),
@@ -1003,7 +1210,7 @@ class AdminController extends Controller
                 ]);
 
             DB::table('aud_bitacora_trazabilidad')->insert([
-                'act_id' => DB::table('bd_activos_maestro')->where('act_codigo', $codigo)->value('act_id'),
+                'act_id' => $activo->act_id,
                 'usu_id' => auth()->id() ?? 1,
                 'aud_accion' => 'VALIDACION PATRIMONIO',
                 'aud_detalle' => "Completado/Validación de datos obligatorios para el activo {$codigo}",

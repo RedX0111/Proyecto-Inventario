@@ -20,7 +20,10 @@
         body.light-mode aside, 
         body.light-mode .bg-\[\#161922\], 
         body.light-mode .bg-\[\#1e2330\],
-        body.light-mode #modalEditar > div { 
+        body.light-mode #modalEditar > div,
+        body.light-mode #modalEditarActivo > div,
+        body.light-mode #modalNuevo > div,
+        body.light-mode #modalEditarCatalogo > div { 
             background-color: #ffffff !important; 
             border-color: #e5e7eb !important; 
             box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
@@ -35,7 +38,8 @@
         body.light-mode .text-gray-300 { color: #4b5563 !important; }
         
         body.light-mode input, 
-        body.light-mode select { 
+        body.light-mode select,
+        body.light-mode textarea { 
             background-color: #f9fafb !important; 
             color: #111827 !important; 
             border-color: #d1d5db !important; 
@@ -59,7 +63,7 @@
     <aside class="w-64 bg-[#161922] border-r border-gray-800 flex flex-col justify-between h-screen shrink-0">
         <div>
             <div class="p-6 border-b border-gray-800">
-                <h2 class="text-base font-black text-white tracking-wider">Inventariado ITEL</h2>
+                <h2 class="text-base font-black text-white tracking-wider">Inventario ITEL</h2>
                 <p class="text-xs text-gray-400 mt-0.5">Control de Auditoría</p>
             </div>
 
@@ -78,11 +82,13 @@
                     📚 Catálogos
                 </a>
 
-                <a href="{{ route('admin.reportes.config') }}" class="bg-purple-600 hover:bg-purple-700 text-white text-sm font-semibold py-2 px-4 rounded-lg shadow-md transition flex items-center gap-2">
+                <a href="{{ route('admin.reportes.config') }}" 
+                    class="flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-semibold transition {{ request()->routeIs('admin.reportes*') ? 'bg-blue-600 text-white shadow-lg' : 'text-gray-400 hover:bg-[#1e2330] hover:text-white' }}">
                     📄 Configurar Reporte
                 </a>
 
-                <a href="{{ route('admin.validarPatrimonio') }}" class="bg-purple-600 hover:bg-purple-700 text-white text-sm font-semibold py-2 px-4 rounded-lg shadow-md transition flex items-center gap-2">
+                <a href="{{ route('admin.validarPatrimonio') }}" 
+                    class="flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-semibold transition {{ request()->routeIs('admin.validarPatrimonio*') ? 'bg-blue-600 text-white shadow-lg' : 'text-gray-400 hover:bg-[#1e2330] hover:text-white' }}">
                     📜 Validar Patrimonio 
                 </a>
             </nav>
@@ -97,13 +103,15 @@
                 </div>
                 <form action="{{ route('logout') }}" method="POST" class="m-0 shrink-0">
                     @csrf
-                    <button type="submit" class="group relative bg-gray-800 hover:bg-red-600 text-gray-300 hover:text-white border border-gray-700 hover:border-red-500 p-2.5 rounded-xl transition-all duration-200 flex items-center justify-center shadow-md" title="Cerrar Sesión">
-                        <span class="text-sm">🚪</span>
+                    <button type="submit" class="group relative bg-gray-800 hover:bg-red-600 text-gray-300 hover:text-white border border-gray-700 hover:border-red-500 p-2.5 rounded-xl transition-all duration-200 flex items-center justify-center shadow-md cursor-pointer" title="Cerrar Sesión" aria-label="Cerrar Sesión">
+                        <span class="w-4 h-4 flex items-center justify-center">
+                            <img src="https://cdn-icons-png.flaticon.com/512/1828/1828427.png" alt="Icono cerrar sesión" class="w-full h-full object-contain brightness-0 invert opacity-75 group-hover:opacity-100 transition-opacity">
+                        </span>
                     </button>
                 </form>
             </div>
         </div>
-    </aside>
+        </aside>
 
     <!-- CONTENIDO DINÁMICO -->
     <main class="flex-1 overflow-y-auto p-6 lg:p-10 pt-20"> 
@@ -115,6 +123,13 @@
         @if(session('error'))
             <div class="bg-red-950/60 border border-red-500/50 text-red-300 p-4 rounded-xl text-sm font-medium mb-6 shadow-lg">
                 {{ session('error') }}
+            </div>
+        @endif
+        @if($errors->any())
+            <div class="bg-red-950/60 border border-red-500/50 text-red-300 p-4 rounded-xl text-sm font-medium mb-6 shadow-lg space-y-1">
+                @foreach($errors->all() as $error)
+                    <p>• {{ $error }}</p>
+                @endforeach
             </div>
         @endif
 

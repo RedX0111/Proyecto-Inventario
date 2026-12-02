@@ -7,17 +7,6 @@
         <p class="text-gray-400 text-sm mt-1">Administra y edita las opciones disponibles para los formularios del sistema.</p>
     </div>
 
-    @if(session('success'))
-        <div class="mb-4 bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 p-4 rounded-xl text-sm font-semibold">
-            {{ session('success') }}
-        </div>
-    @endif
-    @if(session('error'))
-        <div class="mb-4 bg-red-500/10 border border-red-500/20 text-red-400 p-4 rounded-xl text-sm font-semibold">
-            {{ session('error') }}
-        </div>
-    @endif
-
     <!-- Grid de Tarjetas de Catálogos -->
     <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
         
@@ -28,7 +17,7 @@
                 @foreach($denominaciones as $item)
                     <div class="bg-[#12141c] h-[46px] min-h-[46px] px-3 rounded-lg text-sm text-gray-300 border border-gray-800 flex justify-between items-center group hover:border-gray-700 transition overflow-hidden">
                         <span class="truncate pr-2 w-3/4" title="{{ $item->nombre }}">{{ $item->nombre }}</span>
-                        <button type="button" onclick="abrirModalEdicion('denominacion', '', '{{ addslashes($item->nombre) }}')" 
+                        <button type="button" data-tipo="denominacion" data-id="" data-nombre="{{ $item->nombre }}" onclick="abrirModalEdicion(this)" 
                             class="bg-blue-500/10 text-blue-400 hover:bg-blue-500 hover:text-white border border-blue-500/20 px-2.5 py-1 rounded-md text-xs font-semibold transition flex items-center gap-1 shadow-sm shrink-0">
                             ✏️ Editar
                         </button>
@@ -50,7 +39,7 @@
                 @foreach($marcas as $item)
                     <div class="bg-[#12141c] h-[46px] min-h-[46px] px-3 rounded-lg text-sm text-gray-300 border border-gray-800 flex justify-between items-center group hover:border-gray-700 transition overflow-hidden">
                         <span class="truncate pr-2 w-3/4" title="{{ $item->mar_nombre }}">{{ $item->mar_nombre }}</span>
-                        <button type="button" onclick="abrirModalEdicion('marca', '{{ $item->mar_id }}', '{{ addslashes($item->mar_nombre) }}')" 
+                        <button type="button" data-tipo="marca" data-id="{{ $item->mar_id }}" data-nombre="{{ $item->mar_nombre }}" onclick="abrirModalEdicion(this)" 
                             class="bg-blue-500/10 text-blue-400 hover:bg-blue-500 hover:text-white border border-blue-500/20 px-2.5 py-1 rounded-md text-xs font-semibold transition flex items-center gap-1 shadow-sm shrink-0">
                             ✏️ Editar
                         </button>
@@ -72,7 +61,7 @@
                 @foreach($colores as $item)
                     <div class="bg-[#12141c] h-[46px] min-h-[46px] px-3 rounded-lg text-sm text-gray-300 border border-gray-800 flex justify-between items-center group hover:border-gray-700 transition overflow-hidden">
                         <span class="truncate pr-2 w-3/4" title="{{ $item->col_nombre }}">{{ $item->col_nombre }}</span>
-                        <button type="button" onclick="abrirModalEdicion('color', '{{ $item->col_id }}', '{{ addslashes($item->col_nombre) }}')" 
+                        <button type="button" data-tipo="color" data-id="{{ $item->col_id }}" data-nombre="{{ $item->col_nombre }}" onclick="abrirModalEdicion(this)" 
                             class="bg-blue-500/10 text-blue-400 hover:bg-blue-500 hover:text-white border border-blue-500/20 px-2.5 py-1 rounded-md text-xs font-semibold transition flex items-center gap-1 shadow-sm shrink-0">
                             ✏️ Editar
                         </button>
@@ -94,7 +83,7 @@
                 @foreach($clasificadores as $item)
                     <div class="bg-[#12141c] h-[46px] min-h-[46px] px-3 rounded-lg text-sm text-gray-300 border border-gray-800 flex justify-between items-center group hover:border-gray-700 transition overflow-hidden">
                         <span class="truncate pr-2 w-3/4" title="{{ $item->cla_descripcion }}">{{ $item->cla_descripcion }}</span>
-                        <button type="button" onclick="abrirModalEdicion('tipo', '{{ $item->cla_id }}', '{{ addslashes($item->cla_descripcion) }}')" 
+                        <button type="button" data-tipo="tipo" data-id="{{ $item->cla_id }}" data-nombre="{{ $item->cla_descripcion }}" onclick="abrirModalEdicion(this)" 
                             class="bg-blue-500/10 text-blue-400 hover:bg-blue-500 hover:text-white border border-blue-500/20 px-2.5 py-1 rounded-md text-xs font-semibold transition flex items-center gap-1 shadow-sm shrink-0">
                             ✏️ Editar
                         </button>
@@ -116,7 +105,29 @@
                 @foreach($ubicaciones as $item)
                     <div class="bg-[#12141c] h-[46px] min-h-[46px] px-3 rounded-lg text-sm text-gray-300 border border-gray-800 flex justify-between items-center group hover:border-gray-700 transition overflow-hidden">
                         <span class="truncate pr-2 w-3/4" title="{{ $item->ubi_nombre }}">{{ $item->ubi_nombre }}</span>
-                        <button type="button" onclick="abrirModalEdicion('ubicacion', '{{ $item->ubi_id }}', '{{ addslashes($item->ubi_nombre) }}')" 
+                        <button type="button" data-tipo="ubicacion" data-id="{{ $item->ubi_id }}" data-nombre="{{ $item->ubi_nombre }}" onclick="abrirModalEdicion(this)" 
+                            class="bg-blue-500/10 text-blue-400 hover:bg-blue-500 hover:text-white border border-blue-500/20 px-2.5 py-1 rounded-md text-xs font-semibold transition flex items-center gap-1 shadow-sm shrink-0">
+                            ✏️ Editar
+                        </button>
+                    </div>
+                @endforeach
+            </div>
+        </div>
+
+        <!-- Tarjeta: Estados Físicos -->
+        <div class="bg-[#1e2330] border border-gray-800 rounded-xl p-5 shadow-sm flex flex-col h-96">
+            <h3 class="text-white font-bold mb-4 text-lg border-b border-gray-700 pb-2">🛡️ Estados Físicos</h3>
+            <form action="{{ route('admin.catalogos.store') }}" method="POST" class="flex gap-2 mb-4">
+                @csrf
+                <input type="hidden" name="tipo_catalogo" value="estado">
+                <input type="text" name="nombre" placeholder="Nuevo estado..." required class="bg-[#12141c] border border-gray-700 text-white rounded-lg p-2 w-full text-sm outline-none focus:ring-1 focus:ring-emerald-500">
+                <button type="submit" class="bg-emerald-600 hover:bg-emerald-500 text-white px-3 py-2 rounded-lg text-sm font-bold transition">Añadir</button>
+            </form>
+            <div class="overflow-y-auto flex-1 pr-2 space-y-2">
+                @foreach($estados as $item)
+                    <div class="bg-[#12141c] h-[46px] min-h-[46px] px-3 rounded-lg text-sm text-gray-300 border border-gray-800 flex justify-between items-center group hover:border-gray-700 transition overflow-hidden">
+                        <span class="truncate pr-2 w-3/4" title="{{ $item->est_nombre }}">{{ $item->est_nombre }}</span>
+                        <button type="button" data-tipo="estado" data-id="{{ $item->est_id }}" data-nombre="{{ $item->est_nombre }}" onclick="abrirModalEdicion(this)" 
                             class="bg-blue-500/10 text-blue-400 hover:bg-blue-500 hover:text-white border border-blue-500/20 px-2.5 py-1 rounded-md text-xs font-semibold transition flex items-center gap-1 shadow-sm shrink-0">
                             ✏️ Editar
                         </button>
@@ -158,11 +169,11 @@
 </div>
 
 <script>
-    function abrirModalEdicion(tipo, id, nombre) {
-        document.getElementById('edit_tipo').value = tipo;
-        document.getElementById('edit_id').value = id;
-        document.getElementById('edit_nombre').value = nombre;
-        document.getElementById('edit_viejo_nombre').value = nombre; // Importante para denominaciones
+    function abrirModalEdicion(btn) {
+        document.getElementById('edit_tipo').value = btn.dataset.tipo || '';
+        document.getElementById('edit_id').value = btn.dataset.id || '';
+        document.getElementById('edit_nombre').value = btn.dataset.nombre || '';
+        document.getElementById('edit_viejo_nombre').value = btn.dataset.nombre || '';
         document.getElementById('modalEditarCatalogo').classList.remove('hidden');
     }
 

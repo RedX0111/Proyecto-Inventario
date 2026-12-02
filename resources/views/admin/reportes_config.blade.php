@@ -59,6 +59,7 @@
                     <select name="constatado" class="bg-[#12141c] border border-gray-700 text-white rounded-lg p-2.5 w-full text-sm outline-none">
                         <option value="">Todos</option>
                         <option value="CENSADO">Censado</option>
+                        <option value="PENDIENTE">Pendiente</option>
                         <option value="NO LOCALIZADO">No Localizado</option>
                     </select>
                 </div>
@@ -70,6 +71,7 @@
                         <option value="SIN VARIACIÓN">Sin Variación</option>
                         <option value="REUBICADO">Reubicado</option>
                         <option value="ALTA NUEVA">Alta Nueva</option>
+                        <option value="NUEVO REGISTRO">Nuevo Registro</option>
                     </select>
                 </div>
             </div>

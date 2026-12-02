@@ -4,16 +4,41 @@ namespace App\Http\Controllers;
 
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use App\Models\Usuario;
 
 class AuthController extends Controller
 {
     /**
+     * Redirige al usuario autenticado según su rol.
+     */
+    protected function redirectByRole(Usuario $user)
+    {
+        $rolNombre = strtoupper((string) DB::table('bd_roles')
+            ->where('rol_id', $user->rol_id)
+            ->value('rol_nombre'));
+
+        if ($user->rol_id == 1 || $rolNombre === 'ADMINISTRADOR') {
+            return redirect()->route('admin.dashboard');
+        }
+
+        if ($user->rol_id == 2 || in_array($rolNombre, ['OPERADOR', 'AUDITOR_LIMPIEZA'], true)) {
+            return redirect()->route('auditoria.limpieza');
+        }
+
+        return redirect()->route('auditoria.padron');
+    }
+
+    /**
      * Muestra la vista del formulario de login.
      */
     public function showLoginForm()
     {
+        if (Auth::check()) {
+            return $this->redirectByRole(Auth::user());
+        }
+
         return view('auth.login');
     }
 
@@ -49,14 +74,8 @@ class AuthController extends Controller
         Auth::login($user);
         $request->session()->regenerate();
 
-        // 6. Redirección inteligente basada en el ID del rol (rol_id)
-        if ($user->rol_id == 1) {
-            return redirect()->route('admin.dashboard');
-        } elseif ($user->rol_id == 2) {
-            return redirect()->route('auditoria.limpieza');
-        } else {
-            return redirect()->route('auditoria.padron');
-        }
+        // 6. Redirección inteligente basada en el rol
+        return $this->redirectByRole($user);
     }
 
     /**

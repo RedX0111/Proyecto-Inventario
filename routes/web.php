@@ -40,8 +40,8 @@ Route::middleware(['auth'])->group(function () {
         Route::delete('/dashboard/usuarios/{id}', [AdminController::class, 'usuariosDestroy'])->name('admin.usuarios.destroy');
     });
 
-    // Rutas para AUDITOR_LIMPIEZA y ADMINISTRADOR
-    Route::middleware([CheckRol::class . ':AUDITOR_LIMPIEZA,ADMINISTRADOR'])->group(function () {
+    // Rutas para AUDITOR_LIMPIEZA, OPERADOR y ADMINISTRADOR
+    Route::middleware([CheckRol::class . ':AUDITOR_LIMPIEZA,OPERADOR,ADMINISTRADOR'])->group(function () {
         Route::get('/limpieza', [AuditoriaController::class, 'bandejaLimpieza'])->name('auditoria.limpieza');
         Route::post('/limpieza/conciliar', [AuditoriaController::class, 'conciliarCenso'])->name('auditoria.conciliar');
     });

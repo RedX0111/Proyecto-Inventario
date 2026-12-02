@@ -8,12 +8,44 @@
 <body class="bg-gray-100 p-8">
 
     <div class="max-w-7xl mx-auto bg-white p-6 rounded-lg shadow-md">
-        <h2 class="text-2xl font-bold mb-6 text-gray-800">Bandeja de Limpieza de Datos (Staging)</h2>
-        <p class="text-gray-600 mb-4">Revisa y concilia los levantamientos realizados en campo por los operadores.</p>
+        <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6 border-b pb-4">
+            <div>
+                <h2 class="text-2xl font-bold text-gray-800">Bandeja de Limpieza de Datos</h2>
+                <p class="text-gray-600 text-sm mt-1">Revisa y concilia los levantamientos realizados en campo.</p>
+            </div>
+            <div class="flex items-center gap-2">
+                <a href="{{ route('auditoria.padron') }}" class="bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold px-4 py-2 rounded">
+                    Padrón Maestro
+                </a>
+                @if(Auth::user() && Auth::user()->rol_id == 1)
+                    <a href="{{ route('admin.dashboard') }}" class="bg-gray-700 hover:bg-gray-800 text-white text-sm font-semibold px-4 py-2 rounded">
+                        Panel Admin
+                    </a>
+                @endif
+                <form action="{{ route('logout') }}" method="POST" class="m-0">
+                    @csrf
+                    <button type="submit" class="bg-red-600 hover:bg-red-700 text-white text-sm font-semibold px-4 py-2 rounded cursor-pointer">
+                        Cerrar Sesión
+                    </button>
+                </form>
+            </div>
+        </div>
 
         @if(session('success'))
             <div class="bg-green-100 border-l-4 border-green-500 text-green-700 p-4 mb-4">
                 {{ session('success') }}
+            </div>
+        @endif
+        @if(session('error'))
+            <div class="bg-red-100 border-l-4 border-red-500 text-red-700 p-4 mb-4">
+                {{ session('error') }}
+            </div>
+        @endif
+        @if($errors->any())
+            <div class="bg-red-100 border-l-4 border-red-500 text-red-700 p-4 mb-4">
+                @foreach($errors->all() as $error)
+                    <p>{{ $error }}</p>
+                @endforeach
             </div>
         @endif
 

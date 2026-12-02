@@ -42,6 +42,7 @@
 </head>
 <body>
 
+    @if(empty($isPdf))
     <!-- Panel de control interactivo (Solo se muestra en pantalla web) -->
     <div class="no-print">
         <div>
@@ -51,6 +52,7 @@
             🖨️ Imprimir / Guardar PDF
         </button>
     </div>
+    @endif
 
     <!-- Encabezado Institucional (3 Columnas) -->
     <table class="header-table">
