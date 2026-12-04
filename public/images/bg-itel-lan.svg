@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" width="1600" height="900" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#090d16"/>
+      <stop offset="50%" stop-color="#0f172a"/>
+      <stop offset="100%" stop-color="#111827"/>
+    </linearGradient>
+    <pattern id="grid" width="60" height="60" patternUnits="userSpaceOnUse">
+      <path d="M 60 0 L 0 0 0 60" fill="none" stroke="#1e293b" stroke-width="1"/>
+    </pattern>
+  </defs>
+  <rect width="1600" height="900" fill="url(#bgGrad)"/>
+  <rect width="1600" height="900" fill="url(#grid)" opacity="0.55"/>
+  <g stroke="#2563eb" stroke-width="1.5" fill="none" opacity="0.28">
+    <rect x="140" y="140" width="260" height="620" rx="14"/>
+    <line x1="170" y1="210" x2="370" y2="210"/>
+    <line x1="170" y1="270" x2="370" y2="270"/>
+    <line x1="170" y1="330" x2="370" y2="330"/>
+    <line x1="170" y1="390" x2="370" y2="390"/>
+    <rect x="1200" y="140" width="260" height="620" rx="14"/>
+    <line x1="1230" y1="210" x2="1430" y2="210"/>
+    <line x1="1230" y1="270" x2="1430" y2="270"/>
+    <line x1="1230" y1="330" x2="1430" y2="330"/>
+    <line x1="1230" y1="390" x2="1430" y2="390"/>
+  </g>
+  <g fill="#38bdf8" opacity="0.45">
+    <circle cx="190" cy="185" r="4"/><circle cx="210" cy="185" r="4"/>
+    <circle cx="190" cy="245" r="4"/><circle cx="210" cy="245" r="4"/>
+    <circle cx="1250" cy="185" r="4"/><circle cx="1270" cy="185" r="4"/>
+    <circle cx="1250" cy="245" r="4"/><circle cx="1270" cy="245" r="4"/>
+  </g>
+</svg>

@@ -42,15 +42,15 @@
             @if($periodoActual && $periodoActual->per_cerrado == 0)
                 <form action="{{ route('admin.sincronizar') }}" method="POST" class="m-0">
                     @csrf
-                    <button type="submit" class="bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold py-2 px-4 rounded-lg shadow-md transition flex items-center gap-2" onclick="return confirm('¿Descargar información más reciente desde Google Sheets?')">
+                    <button type="submit" class="bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold py-2 px-4 rounded-lg shadow-md transition flex items-center gap-2 cursor-pointer" onclick="return confirm('¿Descargar información más reciente desde Google Sheets?')">
                         ☁ Sincronizar Sheets
                     </button>
                 </form>
 
                 <form action="{{ route('admin.aprobarLote') }}" method="POST" class="m-0">
                     @csrf
-                    <button type="submit" class="bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold py-2 px-4 rounded-lg shadow-md transition flex items-center gap-2" onclick="return confirm('¿Aprobar masivamente todos los registros pendientes?')">
-                        ✅ Aprobar Lote
+                    <button type="submit" class="bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold py-2 px-4 rounded-lg shadow-md transition flex items-center gap-2 cursor-pointer" onclick="return confirm('¿Aprobar masivamente todos los registros válidos pendientes en tránsito?')">
+                        ✅ Aprobar Lote @if(!empty($stagingValidos)) <span class="bg-white/20 px-1.5 py-0.5 rounded text-xs font-bold">{{ $stagingValidos }}</span> @endif
                     </button>
                 </form>
 
@@ -58,17 +58,39 @@
 
                 <form action="{{ route('admin.cerrarPeriodo', $periodoActual->per_id) }}" method="POST" class="m-0">
                     @csrf
-                    <button type="submit" class="bg-red-600 hover:bg-red-700 text-white text-sm font-semibold py-2 px-4 rounded-lg shadow-md transition flex items-center gap-2" onclick="return confirm('¿Estás seguro de CERRAR el período {{ $periodoActual->per_anio }}? Esta acción fijará la fecha de cierre hoy y marcará el padrón histórico como definitivo.')">
+                    <button type="submit" class="bg-red-600 hover:bg-red-700 text-white text-sm font-semibold py-2 px-4 rounded-lg shadow-md transition flex items-center gap-2 cursor-pointer" onclick="return confirm('¿Estás seguro de CERRAR el período {{ $periodoActual->per_anio }}? Esta acción fijará la fecha de cierre hoy y congelará el padrón histórico en modo solo lectura.')">
                         🔒 Cerrar Período
                     </button>
                 </form>
             @else
                 <span class="bg-gray-800 text-gray-400 border border-gray-700 text-sm font-semibold py-2 px-4 rounded-lg flex items-center gap-2 cursor-not-allowed">
-                    🔒 Período Histórico Cerrado el {{ $periodoActual->per_fecha_cierre ?? 'N/A' }}
+                    🔒 Período Cerrado ({{ $periodoActual->per_fecha_cierre ?? 'Solo Lectura' }})
                 </span>
+                <form action="{{ route('admin.crearPeriodo') }}" method="POST" class="m-0 flex items-center gap-1.5">
+                    @csrf
+                    <input type="hidden" name="per_anio" value="{{ ($periodos->max('per_anio') ?? date('Y')) + 1 }}">
+                    <button type="submit" class="bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold py-2 px-3 rounded-lg transition cursor-pointer" onclick="return confirm('¿Aperturar el siguiente período fiscal anual?')">
+                        ➕ Aperturar {{ ($periodos->max('per_anio') ?? date('Y')) + 1 }}
+                    </button>
+                </form>
             @endif
         </div>
     </div>
+
+    @if(!empty($stagingObservados) && $stagingObservados > 0)
+    <div class="mb-5 bg-amber-950/40 border border-amber-700/50 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3 text-sm text-amber-200">
+        <div>
+            <strong>⚠ Área de tránsito (Staging):</strong> Se detectaron <strong>{{ $stagingObservados }}</strong> fila(s) con errores de formato (fechas inválidas o códigos vacíos) retenidas sin afectar el lote válido.
+        </div>
+        <form action="{{ route('admin.staging.descartar') }}" method="POST" class="m-0">
+            @csrf
+            @method('DELETE')
+            <button type="submit" class="bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold px-3.5 py-2 rounded-lg transition cursor-pointer">
+                Limpiar Observados
+            </button>
+        </form>
+    </div>
+    @endif
 
     <!-- BOTONES DE PESTAÑAS (RESUMEN / TRAZABILIDAD) -->
     <div class="flex space-x-6 border-b border-gray-800 pb-3 mb-6">
@@ -176,11 +198,17 @@
             </a>
         </div>
 
-        <!-- BOTÓN NUEVO ACTIVO -->
-        <div class="flex justify-end mt-2 mb-2">
-            <button type="button" onclick="abrirModalNuevo()" class="bg-emerald-600 hover:bg-emerald-500 text-white px-4 py-2 rounded-lg text-sm font-semibold transition flex items-center gap-2 shadow-md">
-                ➕ Nuevo Activo
-            </button>
+        <!-- BOTONES DE ACCIÓN RÁPIDA (ETIQUETAS QR / NUEVO ACTIVO) -->
+        <div class="flex flex-wrap justify-end gap-2.5 mt-2 mb-2">
+            <a href="{{ route('activos.etiquetasQr', ['periodo' => $periodoSeleccionado, 'ubicacion' => request('ubicacion'), 'buscar' => request('buscar')]) }}" target="_blank"
+               class="bg-indigo-600 hover:bg-indigo-500 text-white px-4 py-2 rounded-lg text-sm font-semibold transition flex items-center gap-2 shadow-md">
+                🏷️ Imprimir Etiquetas QR
+            </a>
+            @if(!$periodoActual || $periodoActual->per_cerrado == 0)
+                <button type="button" onclick="abrirModalNuevo()" class="bg-emerald-600 hover:bg-emerald-500 text-white px-4 py-2 rounded-lg text-sm font-semibold transition flex items-center gap-2 shadow-md cursor-pointer">
+                    ➕ Nuevo Activo
+                </button>
+            @endif
         </div>
 
         <!-- FILTROS DE LA TABLA -->
@@ -286,13 +314,24 @@
                                 @endif
                             </td>
                             <td class="px-5 py-4 text-center">
-                                <div class="flex items-center justify-center gap-2">
-                                    <button type="button"
-                                        data-reg="{{ json_encode($reg) }}"
-                                        onclick="abrirModalEditar(JSON.parse(this.dataset.reg))"
-                                        class="bg-blue-600/10 hover:bg-blue-600 text-blue-400 hover:text-white border border-blue-500/20 px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer">
-                                        ✏️ Editar
-                                    </button>
+                                <div class="flex items-center justify-center gap-1.5">
+                                    <a href="{{ route('activos.ficha', ['codigo' => $reg->codigo_patrimonial]) }}"
+                                       class="bg-indigo-600/15 hover:bg-indigo-600 text-indigo-300 hover:text-white border border-indigo-500/30 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition"
+                                       title="Ver ficha técnica, historial y etiqueta QR">
+                                        🔍 QR
+                                    </a>
+                                    @if(!$periodoActual || $periodoActual->per_cerrado == 0)
+                                        <button type="button"
+                                            data-reg="{{ json_encode($reg) }}"
+                                            onclick="abrirModalEditar(JSON.parse(this.dataset.reg))"
+                                            class="bg-blue-600/10 hover:bg-blue-600 text-blue-400 hover:text-white border border-blue-500/20 px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer">
+                                            ✏️ Editar
+                                        </button>
+                                    @else
+                                        <span class="text-[11px] text-gray-500 px-2 py-1 border border-gray-800 rounded-lg" title="Período cerrado (solo lectura)">
+                                            🔒 Cerrado
+                                        </span>
+                                    @endif
                                 </div>
                             </td>
                         </tr>

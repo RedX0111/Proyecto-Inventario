@@ -35,4 +35,8 @@ return [
         ],
     ],
 
+    'google_sheets' => [
+        'webapp_url' => env('GOOGLE_SHEETS_WEBAPP_URL'),
+    ],
+
 ];

@@ -7,18 +7,20 @@
         body { font-family: 'Helvetica', 'Arial', sans-serif; font-size: 10px; color: #111; margin: 0; padding: 15px; background-color: #fff; }
         
         /* Barra superior interactiva (oculta al imprimir o exportar a PDF) */
-        .no-print { background: #1e2330; padding: 15px; margin-bottom: 25px; border-radius: 8px; display: flex; justify-content: space-between; align-items: center; color: white; }
-        .no-print button { background: #2563eb; color: white; border: none; padding: 8px 16px; border-radius: 6px; font-weight: bold; cursor: pointer; transition: background 0.2s; }
-        .no-print button:hover { background: #1d4ed8; }
+        .no-print { background: #1e2330; padding: 15px; margin-bottom: 25px; border-radius: 8px; display: flex; justify-content: space-between; align-items: center; color: white; gap: 12px; flex-wrap: wrap; }
+        .no-print button, .no-print a { background: #2563eb; color: white; border: none; padding: 8px 16px; border-radius: 6px; font-weight: bold; cursor: pointer; text-decoration: none; font-size: 12px; }
+        .no-print button:hover, .no-print a:hover { background: #1d4ed8; }
 
         /* Estructura del Encabezado de 3 columnas */
         .header-table { width: 100%; border-collapse: collapse; margin-bottom: 15px; border-bottom: 2px solid #333; padding-bottom: 10px; }
         .header-table td { border: none; padding: 0; vertical-align: middle; }
         
-        .header-left { width: 20%; text-align: left; }
-        .header-left img { max-height: 45px; max-width: 130px; object-fit: contain; }
+        .header-left { width: 24%; text-align: left; }
+        .header-left img { max-height: 44px; max-width: 155px; object-fit: contain; }
+        .inst-badge { font-size: 12px; font-weight: bold; color: #1e3a8a; line-height: 1.25; }
+        .inst-sub { font-size: 8px; color: #475569; font-weight: normal; }
 
-        .header-center { width: 60%; text-align: center; }
+        .header-center { width: 56%; text-align: center; }
         .header-center h2 { margin: 0; font-size: 14px; text-transform: uppercase; font-weight: bold; color: #111; }
         .header-center p { margin: 3px 0 0 0; font-size: 10px; color: #555; }
 
@@ -42,33 +44,46 @@
 </head>
 <body>
 
+    @php
+        $logoLocalPath = public_path('images/logo-itel.svg');
+        $logoDataUri = is_file($logoLocalPath)
+            ? 'data:image/svg+xml;base64,' . base64_encode(file_get_contents($logoLocalPath))
+            : null;
+    @endphp
+
     @if(empty($isPdf))
     <!-- Panel de control interactivo (Solo se muestra en pantalla web) -->
     <div class="no-print">
         <div>
             <strong>Vista previa del Reporte</strong> — Total de registros: <strong>{{ count($registros) }}</strong>
         </div>
-        <button onclick="window.print()">
-            🖨️ Imprimir / Guardar PDF
-        </button>
+        <div style="display: flex; gap: 8px;">
+            <button type="button" onclick="window.print()">
+                🖨️ Imprimir / Guardar PDF
+            </button>
+        </div>
     </div>
     @endif
 
-    <!-- Encabezado Institucional (3 Columnas) -->
+    <!-- Encabezado Institucional (3 Columnas, 100% local sin red externa) -->
     <table class="header-table">
         <tr>
-            <!-- Columna Izquierda: Logotipo institucional ITEL -->
             <td class="header-left">
-                <img src="https://itel.unjbg.edu.pe/portal-web/itel/section/f94c2d90-a123-4c5d-9614-4dec12a82a13.png" alt="Logo ITEL UNJBG">
+                @if(empty($isPdf) && $logoDataUri)
+                    <img src="{{ $logoDataUri }}" alt="Logo ITEL UNJBG">
+                @else
+                    <div class="inst-badge">
+                        ITEL — UNJBG<br>
+                        <span class="inst-sub">Instituto de Informática y Telecomunicaciones</span>
+                    </div>
+                @endif
             </td>
 
-            <!-- Columna Central: Títulos -->
             <td class="header-center">
                 <h2>Reporte General de Inventario Patrimonial</h2>
                 <p>Sistema de Control y Sincronización de Activos — Padrón Oficial</p>
             </td>
 
-            <!-- Columna Derecha: Fecha y Emisión -->
             <td class="header-right">
                 <strong>Fecha de Emisión:</strong><br>
                 {{ date('d/m/Y') }}<br>

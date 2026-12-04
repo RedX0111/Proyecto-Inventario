@@ -2,29 +2,30 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Requests\LoginRequest;
+use App\Models\Usuario;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
-use App\Models\Usuario;
 
 class AuthController extends Controller
 {
     /**
-     * Redirige al usuario autenticado según su rol.
+     * Redirige al usuario autenticado según su rol institucional.
      */
     protected function redirectByRole(Usuario $user)
     {
-        $rolNombre = strtoupper((string) DB::table('bd_roles')
+        $rolNombre = strtoupper(trim((string) DB::table('bd_roles')
             ->where('rol_id', $user->rol_id)
-            ->value('rol_nombre'));
+            ->value('rol_nombre')));
 
         if ($user->rol_id == 1 || $rolNombre === 'ADMINISTRADOR') {
             return redirect()->route('admin.dashboard');
         }
 
         if ($user->rol_id == 2 || in_array($rolNombre, ['OPERADOR', 'AUDITOR_LIMPIEZA'], true)) {
-            return redirect()->route('auditoria.limpieza');
+            return redirect()->route('auditoria.padron');
         }
 
         return redirect()->route('auditoria.padron');
@@ -43,38 +44,33 @@ class AuthController extends Controller
     }
 
     /**
-     * Procesa las credenciales del usuario y gestiona la redirección por rol.
+     * Procesa credenciales por DNI o correo electrónico y contraseña cifrada Bcrypt (RF-01, RNF-02, CP-01).
      */
-    public function login(Request $request)
+    public function login(LoginRequest $request)
     {
-        $request->validate([
-            'usu_dni' => 'required|string',
-            'password' => 'required|string',
-        ]);
+        $credencial = trim((string) $request->input('usu_dni'));
 
-        // 1. Buscar el usuario por DNI
-        $user = Usuario::where('usu_dni', $request->usu_dni)->first();
+        // Buscar usuario de forma parametrizada por DNI exacto o correo electrónico insensible a mayúsculas
+        $user = Usuario::where('usu_dni', $credencial)
+            ->orWhereRaw('LOWER(usu_correo) = ?', [mb_strtolower($credencial, 'UTF-8')])
+            ->first();
 
-        // 2. Validar si existe
-        if (!$user) {
-            return back()->withErrors(['usu_dni' => 'El DNI ingresado no existe en la base de datos.'])->onlyInput('usu_dni');
+        if (!$user || !Hash::check($request->input('password'), $user->password)) {
+            return back()
+                ->withErrors(['usu_dni' => 'Credenciales inválidas. Verifica tu DNI/correo y contraseña.'])
+                ->onlyInput('usu_dni');
         }
 
-        // 3. Validar si se encuentra activo
-        if ($user->usu_activo != 1) {
-            return back()->withErrors(['usu_dni' => 'El usuario se encuentra inactivo.'])->onlyInput('usu_dni');
+        if ((int) $user->usu_activo !== 1) {
+            return back()
+                ->withErrors(['usu_dni' => 'La cuenta de usuario se encuentra inactiva. Contacta al administrador.'])
+                ->onlyInput('usu_dni');
         }
 
-        // 4. Validar la contraseña cifrada (CORREGIDO: Ahora usa ->password)
-        if (!Hash::check($request->password, $user->password)) {
-            return back()->withErrors(['usu_dni' => 'La contraseña es incorrecta.'])->onlyInput('usu_dni');
-        }
-
-        // 5. Iniciar sesión manualmente
         Auth::login($user);
         $request->session()->regenerate();
+        $request->session()->regenerateToken();
 
-        // 6. Redirección inteligente basada en el rol
         return $this->redirectByRole($user);
     }
 
@@ -86,7 +82,7 @@ class AuthController extends Controller
         Auth::logout();
         $request->session()->invalidate();
         $request->session()->regenerateToken();
-        
+
         return redirect()->route('login');
     }
 }

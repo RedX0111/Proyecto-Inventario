@@ -1,14 +1,27 @@
 <?php
+
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use RuntimeException;
 
 class BitacoraTrazabilidad extends Model
 {
     protected $table = 'aud_bitacora_trazabilidad';
     protected $primaryKey = 'aud_id';
-    public $timestamps = false; // Solo maneja created_at por defecto según tu DDL
+    public $timestamps = false;
     protected $guarded = [];
+
+    protected static function booted(): void
+    {
+        static::updating(function () {
+            throw new RuntimeException('Operación rechazada: aud_bitacora_trazabilidad es inmutable (solo INSERT).');
+        });
+
+        static::deleting(function () {
+            throw new RuntimeException('Operación rechazada: aud_bitacora_trazabilidad es inmutable (solo INSERT).');
+        });
+    }
 
     public function activo()
     {

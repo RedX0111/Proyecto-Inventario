@@ -2,6 +2,9 @@
 
 namespace App\Providers;
 
+use App\Models\ActivoMaestro;
+use App\Observers\ActivoObserver;
+use App\Support\SqlCompat;
 use Illuminate\Support\ServiceProvider;
 
 class AppServiceProvider extends ServiceProvider
@@ -19,6 +22,12 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
-        //
+        try {
+            SqlCompat::registerSqlitePolyfills();
+        } catch (\Throwable) {
+            // Conexión aún no inicializada fuera de peticiones con BD
+        }
+
+        ActivoMaestro::observe(ActivoObserver::class);
     }
 }
