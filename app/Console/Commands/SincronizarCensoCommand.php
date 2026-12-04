@@ -62,11 +62,23 @@ class SincronizarCensoCommand extends Command
                     continue;
                 }
 
-                $orden = isset($item['orden']) && trim((string) $item['orden']) !== '' ? (int) $item['orden'] : null;
+                $orden = (isset($item['orden']) && trim((string) $item['orden']) !== '')
+                    ? (int) $item['orden']
+                    : null;
+
+                $constatadoRaw = $item['constatado'] ?? $item['constatado_actual'] ?? 'NO ENCONTRADO';
+                $constatado = trim((string) $constatadoRaw) !== ''
+                    ? strtoupper(trim((string) $constatadoRaw))
+                    : 'NO ENCONTRADO';
+
+                $alertaRaw = $item['alerta_movimiento'] ?? 'SIN VARIACIÓN';
+                $alerta = trim((string) $alertaRaw) !== ''
+                    ? strtoupper(trim((string) $alertaRaw))
+                    : 'SIN VARIACIÓN';
 
                 DB::table('bd_staging_censo')->insert([
                     'stg_orden' => $orden,
-                    'codigo_patrimonial' => trim((string) $item['codigo']),
+                    'codigo_patrimonial' => strtoupper(trim((string) $item['codigo'])),
                     'denominacion' => !empty($item['denominacion']) ? trim((string) $item['denominacion']) : 'SIN DENOMINACION',
                     'marca' => $item['marca'] ?? '',
                     'modelo' => $item['modelo'] ?? '',
@@ -77,8 +89,8 @@ class SincronizarCensoCommand extends Command
                     'fecha_censo' => !empty($item['fecha']) ? $item['fecha'] : now()->toDateString(),
                     'anio_auditoria' => !empty($item['anio_auditoria']) ? (int) $item['anio_auditoria'] : (int) date('Y'),
                     'estado' => !empty($item['estado']) ? $item['estado'] : 'BUENO',
-                    'constatado_actual' => !empty($item['constatado_actual']) ? $item['constatado_actual'] : 'CENSADO',
-                    'alerta_movimiento' => !empty($item['alerta_movimiento']) ? $item['alerta_movimiento'] : 'SIN VARIACIÓN',
+                    'constatado_actual' => $constatado,
+                    'alerta_movimiento' => $alerta,
                     'ubicacion' => !empty($item['ubicacion']) ? $item['ubicacion'] : 'GENERAL',
                     'observaciones' => $item['observaciones'] ?? '',
                     'dni_auditor' => $item['dni_auditor'] ?? ($item['dni_operador'] ?? 'SISTEMA'),

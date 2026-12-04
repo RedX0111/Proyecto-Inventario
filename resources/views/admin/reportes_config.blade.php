@@ -59,6 +59,7 @@
                     <select name="constatado" class="bg-[#12141c] border border-gray-700 text-white rounded-lg p-2.5 w-full text-sm outline-none">
                         <option value="">Todos</option>
                         <option value="CENSADO">Censado</option>
+                        <option value="NO ENCONTRADO">No Encontrado</option>
                         <option value="PENDIENTE">Pendiente</option>
                         <option value="NO LOCALIZADO">No Localizado</option>
                     </select>

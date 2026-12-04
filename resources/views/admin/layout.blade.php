@@ -23,7 +23,9 @@
         body.light-mode #modalEditar > div,
         body.light-mode #modalEditarActivo > div,
         body.light-mode #modalNuevo > div,
-        body.light-mode #modalEditarCatalogo > div { 
+        body.light-mode #modalEditarCatalogo > div,
+        body.light-mode #modalFusionarCatalogo > div,
+        body.light-mode #modalEliminarCatalogo > div { 
             background-color: #ffffff !important; 
             border-color: #e5e7eb !important; 
             box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);

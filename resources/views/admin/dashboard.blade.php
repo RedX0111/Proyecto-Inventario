@@ -187,6 +187,7 @@
         <div class="bg-[#1e2330] border border-gray-800 rounded-t-xl p-5 shadow-sm mt-4">
             <form method="GET" action="{{ route('admin.dashboard') }}" class="grid grid-cols-1 md:grid-cols-5 gap-4 items-end m-0">
                 <input type="hidden" name="periodo" value="{{ $periodoSeleccionado }}">
+                @if(request('constatado')) <input type="hidden" name="constatado" value="{{ request('constatado') }}"> @endif
                 
                 <div>
                     <label class="block text-xs font-semibold text-gray-400 mb-1.5 uppercase tracking-wider">Buscar Activo</label>
@@ -453,6 +454,7 @@
                     <select id="edit_constatado" name="constatado_actual"
                         class="bg-[#12141c] border border-gray-700 text-white rounded-lg p-2.5 w-full text-sm focus:border-blue-500 outline-none">
                         <option value="CENSADO">CENSADO</option>
+                        <option value="NO ENCONTRADO">NO ENCONTRADO</option>
                         <option value="PENDIENTE">PENDIENTE</option>
                         <option value="NO LOCALIZADO">NO LOCALIZADO</option>
                     </select>
@@ -514,7 +516,7 @@
             <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
                 <div>
                     <label class="block text-xs font-semibold text-gray-400 mb-1 uppercase">Código Patrimonial *</label>
-                    <input type="text" name="codigo_patrimonial" required placeholder="Ej. 7408..." class="bg-[#12141c] border border-gray-700 text-white rounded-lg p-2.5 w-full text-sm focus:ring-2 focus:ring-emerald-500 outline-none">
+                    <input type="text" name="codigo_patrimonial" required maxlength="50" placeholder="Ej. 7408... o S/C20261203000A" class="bg-[#12141c] border border-gray-700 text-white rounded-lg p-2.5 w-full text-sm focus:ring-2 focus:ring-emerald-500 outline-none">
                 </div>
                 <div>
                     <label class="block text-xs font-semibold text-gray-400 mb-1 uppercase">Denominación *</label>
@@ -685,7 +687,8 @@
     }
 
     function abrirModalEditar(reg) {
-        const urlUpdate = "{{ route('admin.activos.update', ':codigo') }}".replace(':codigo', reg.codigo_patrimonial);
+        const codigoRuta = (reg.codigo_patrimonial || '').split('/').map(encodeURIComponent).join('/');
+        const urlUpdate = "{{ route('admin.activos.update', ':codigo') }}".replace(':codigo', codigoRuta);
         document.getElementById('formEditarActivo').action = urlUpdate;
 
         document.getElementById('edit_codigo').value = reg.codigo_patrimonial || '';
