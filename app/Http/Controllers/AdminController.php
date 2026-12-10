@@ -551,13 +551,15 @@ class AdminController extends Controller
         ]);
 
         $anio = (int) $request->input('per_anio');
-        $perId = DB::table('bd_periodos_fiscales')->insertGetId([
+        $datosPeriodo = [
             'per_anio' => $anio,
-            'per_fecha_inicio' => "{$anio}-01-01",
             'per_cerrado' => 0,
-            'created_at' => now(),
-            'updated_at' => now(),
-        ], 'per_id');
+        ];
+        if (\Illuminate\Support\Facades\Schema::hasColumn('bd_periodos_fiscales', 'per_fecha_inicio')) {
+            $datosPeriodo['per_fecha_inicio'] = "{$anio}-01-01";
+        }
+
+        $perId = DB::table('bd_periodos_fiscales')->insertGetId($datosPeriodo, 'per_id');
 
         return redirect()->route('admin.dashboard', ['periodo' => $perId])
             ->with('success', "¡Período fiscal {$anio} aperturado exitosamente!");

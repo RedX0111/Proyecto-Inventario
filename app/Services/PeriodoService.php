@@ -126,14 +126,20 @@ class PeriodoService
 
         return DB::transaction(function () use ($periodo) {
             $hoy = now()->toDateString();
+            $camposUpdate = [
+                'per_cerrado' => 1,
+                'per_fecha_cierre' => $hoy,
+            ];
+            if (\Illuminate\Support\Facades\Schema::hasColumn('bd_periodos_fiscales', 'per_fecha_inicio')) {
+                $camposUpdate['per_fecha_inicio'] = $periodo->per_fecha_inicio ?? ($periodo->per_anio . '-01-01');
+            }
+            if (\Illuminate\Support\Facades\Schema::hasColumn('bd_periodos_fiscales', 'updated_at')) {
+                $camposUpdate['updated_at'] = now();
+            }
+
             DB::table('bd_periodos_fiscales')
                 ->where('per_id', $periodo->per_id)
-                ->update([
-                    'per_cerrado' => 1,
-                    'per_fecha_inicio' => $periodo->per_fecha_inicio ?? ($periodo->per_anio . '-01-01'),
-                    'per_fecha_cierre' => $hoy,
-                    'updated_at' => now(),
-                ]);
+                ->update($camposUpdate);
 
             // Registrar evento de cierre en la bitácora sobre un activo representativo del período (si existe)
             $actRepresentativo = DB::table('bd_censo_campo as cc')

@@ -169,7 +169,6 @@ return new class extends Migration
                     constatado_actual VARCHAR(50) NULL,
                     alerta_movimiento VARCHAR(50) NULL,
                     ubicacion VARCHAR(255) NULL,
-                    observaciones TEXT NULL,
                     dni_auditor VARCHAR(20) NULL,
                     creado_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 );
@@ -347,7 +346,6 @@ return new class extends Migration
             $table->string('constatado_actual', 50)->nullable();
             $table->string('alerta_movimiento', 50)->nullable();
             $table->string('ubicacion', 255)->nullable();
-            $table->text('observaciones')->nullable();
             $table->string('dni_auditor', 20)->nullable();
             $table->timestamp('creado_en')->useCurrent();
         });

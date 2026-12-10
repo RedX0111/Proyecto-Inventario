@@ -123,7 +123,7 @@ class IngestaService
             (string) ($datosNormalizados['anio_auditoria'] ?? ''),
             $datosNormalizados['estado'] ?? '',
             $datosNormalizados['ubicacion'] ?? '',
-            $datosNormalizados['observaciones'] ?? '',
+            $datosNormalizados['dni_auditor'] ?? '',
         ]);
 
         return hash('sha256', $payload);
@@ -240,13 +240,6 @@ class IngestaService
                 $esCritico = ($codigo === '') || ($fechaResultado['error'] !== null);
                 $estadoValidacion = $esCritico ? 'OBSERVADO' : 'VALIDO';
 
-                $obsOriginal = trim((string) ($item['observaciones'] ?? ''));
-                $observaciones = $obsOriginal;
-                if (!empty($incidencias)) {
-                    $detalleIncidencias = '[VALIDACIÓN ETL: ' . implode('; ', $incidencias) . ']';
-                    $observaciones = $obsOriginal !== '' ? "{$obsOriginal} {$detalleIncidencias}" : $detalleIncidencias;
-                }
-
                 $normalizado = [
                     'stg_orden' => $orden,
                     'codigo_patrimonial' => $codigo !== '' ? $codigo : null,
@@ -263,7 +256,6 @@ class IngestaService
                     'constatado_actual' => $constatado,
                     'alerta_movimiento' => $alerta,
                     'ubicacion' => $ubicacion,
-                    'observaciones' => $observaciones !== '' ? $observaciones : null,
                     'dni_auditor' => $dniAuditor,
                     'stg_estado_validacion' => $estadoValidacion,
                 ];
@@ -275,9 +267,9 @@ class IngestaService
                     "INSERT INTO bd_staging_censo (
                         stg_orden, codigo_patrimonial, denominacion, marca, modelo, tipo, color,
                         serie, dimensiones, fecha_censo, anio_auditoria, estado,
-                        constatado_actual, alerta_movimiento, ubicacion, observaciones,
+                        constatado_actual, alerta_movimiento, ubicacion,
                         dni_auditor, stg_hash, stg_estado_validacion, creado_en
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT (stg_hash) DO NOTHING",
                     [
                         $normalizado['stg_orden'],
@@ -295,7 +287,6 @@ class IngestaService
                         $normalizado['constatado_actual'],
                         $normalizado['alerta_movimiento'],
                         $normalizado['ubicacion'],
-                        $normalizado['observaciones'],
                         $normalizado['dni_auditor'],
                         $stgHash,
                         $normalizado['stg_estado_validacion'],
@@ -458,7 +449,6 @@ class IngestaService
 
                     $perId = $periodo ? $periodo->per_id : DB::table('bd_periodos_fiscales')->insertGetId([
                         'per_anio' => $anio,
-                        'per_fecha_inicio' => "{$anio}-01-01",
                         'per_cerrado' => 0,
                     ], 'per_id');
 
