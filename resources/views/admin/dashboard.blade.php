@@ -43,14 +43,14 @@
                 <form action="{{ route('admin.sincronizar') }}" method="POST" class="m-0">
                     @csrf
                     <button type="submit" class="bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold py-2 px-4 rounded-lg shadow-md transition flex items-center gap-2 cursor-pointer" onclick="return confirm('¿Descargar información más reciente desde Google Sheets?')">
-                        ☁ Sincronizar Sheets
+                        Sincronizar Sheets
                     </button>
                 </form>
 
                 <form action="{{ route('admin.aprobarLote') }}" method="POST" class="m-0">
                     @csrf
                     <button type="submit" class="bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold py-2 px-4 rounded-lg shadow-md transition flex items-center gap-2 cursor-pointer" onclick="return confirm('¿Aprobar masivamente todos los registros válidos pendientes en tránsito?')">
-                        ✅ Aprobar Lote @if(!empty($stagingValidos)) <span class="bg-white/20 px-1.5 py-0.5 rounded text-xs font-bold">{{ $stagingValidos }}</span> @endif
+                        Aprobar Lote @if(!empty($stagingValidos)) <span class="bg-white/20 px-1.5 py-0.5 rounded text-xs font-bold">{{ $stagingValidos }}</span> @endif
                     </button>
                 </form>
 
@@ -59,12 +59,12 @@
                 <form action="{{ route('admin.cerrarPeriodo', $periodoActual->per_id) }}" method="POST" class="m-0">
                     @csrf
                     <button type="submit" class="bg-red-600 hover:bg-red-700 text-white text-sm font-semibold py-2 px-4 rounded-lg shadow-md transition flex items-center gap-2 cursor-pointer" onclick="return confirm('¿Estás seguro de CERRAR el período {{ $periodoActual->per_anio }}? Esta acción fijará la fecha de cierre hoy y congelará el padrón histórico en modo solo lectura.')">
-                        🔒 Cerrar Período
+                        Cerrar Período
                     </button>
                 </form>
             @else
                 <span class="bg-gray-800 text-gray-400 border border-gray-700 text-sm font-semibold py-2 px-4 rounded-lg flex items-center gap-2 cursor-not-allowed">
-                    🔒 Período Cerrado ({{ $periodoActual->per_fecha_cierre ?? 'Solo Lectura' }})
+                    Período Cerrado ({{ $periodoActual->per_fecha_cierre ?? 'Solo Lectura' }})
                 </span>
                 <form action="{{ route('admin.crearPeriodo') }}" method="POST" class="m-0 flex items-center gap-1.5">
                     @csrf

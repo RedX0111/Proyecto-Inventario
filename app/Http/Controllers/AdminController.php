@@ -494,6 +494,9 @@ class AdminController extends Controller
             $res = $this->ingestaService->sincronizarDesdeEndpoint($urlGoogleScript, 60);
 
             $mensaje = "¡Sincronización completada! {$res['insertados']} registro(s) nuevos en tránsito";
+            if (!empty($res['omitidos_cerrados'])) {
+                $mensaje .= ", {$res['omitidos_cerrados']} registro(s) de períodos cerrados omitidos sin alterar su histórico";
+            }
             if ($res['duplicados'] > 0) {
                 $mensaje .= ", {$res['duplicados']} duplicado(s) omitidos por huella SHA-256";
             }
@@ -516,7 +519,10 @@ class AdminController extends Controller
         try {
             $res = $this->ingestaService->aprobarLote(auth()->id() ? (int) auth()->id() : null);
 
-            $msg = "¡Lote aprobado y consolidado exitosamente ({$res['aprobados']} activo(s) actualizados)!";
+            $msg = "¡Lote aprobado y consolidado exitosamente ({$res['aprobados']} activo(s) actualizados en período abierto)!";
+            if (!empty($res['omitidos_cerrados'])) {
+                $msg .= " Se omitieron {$res['omitidos_cerrados']} fila(s) correspondientes a períodos históricos cerrados (solo lectura).";
+            }
             if ($res['observados_pendientes'] > 0) {
                 $msg .= " Quedan {$res['observados_pendientes']} fila(s) observadas con error de formato en staging.";
             }
@@ -1044,6 +1050,7 @@ class AdminController extends Controller
             ->get();
 
         $denominaciones = DB::table('bd_activos_maestro')
+            ->where('act_codigo', 'NOT LIKE', 'ANULADO-%')
             ->select(
                 'act_denominacion as nombre',
                 DB::raw('COUNT(*) as usos')
@@ -1522,7 +1529,8 @@ class AdminController extends Controller
      */
     private function prepararDatosReporte(Request $request): array
     {
-        $query = DB::table('v_bd_tabla_master');
+        $query = DB::table('v_bd_tabla_master')
+            ->where('codigo_patrimonial', 'NOT LIKE', 'ANULADO-%');
 
         if ($request->filled('periodo')) {
             $anio = DB::table('bd_periodos_fiscales')->where('per_id', $request->input('periodo'))->value('per_anio');

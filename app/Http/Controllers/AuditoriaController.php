@@ -127,7 +127,8 @@ class AuditoriaController extends Controller
         $ubicaciones = DB::table('bd_ubicaciones')->orderBy('ubi_nombre')->get();
         $estados = DB::table('bd_estados_fisicos')->orderBy('est_nombre')->get();
 
-        $query = DB::table('v_bd_tabla_master');
+        $query = DB::table('v_bd_tabla_master')
+            ->where('codigo_patrimonial', 'NOT LIKE', 'ANULADO-%');
 
         if ($request->filled('anio')) {
             $query->where('anio_auditoria', (int) $request->input('anio'));
@@ -226,7 +227,8 @@ class AuditoriaController extends Controller
     public function etiquetasQr(Request $request)
     {
         $op = SqlCompat::ilikeOp();
-        $query = DB::table('v_bd_tabla_master');
+        $query = DB::table('v_bd_tabla_master')
+            ->where('codigo_patrimonial', 'NOT LIKE', 'ANULADO-%');
 
         if ($request->filled('codigo')) {
             $cod = mb_strtoupper(trim((string) $request->input('codigo')), 'UTF-8');

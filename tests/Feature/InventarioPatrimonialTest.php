@@ -202,6 +202,64 @@ class InventarioPatrimonialTest extends TestCase
     }
 
     /**
+     * Lote mixto en Google Sheets (histórico 2025 cerrado + nuevos datos 2026 abierto):
+     * debe omitir 2025 sin alterar su histórico y consolidar 2026 sin lanzar error 403.
+     */
+    public function test_lote_mixto_omite_periodo_cerrado_2025_y_aprueba_periodo_abierto_2026(): void
+    {
+        // Crear y cerrar período histórico 2025
+        $per2025 = DB::table('bd_periodos_fiscales')->insertGetId([
+            'per_anio' => 2025,
+            'per_cerrado' => 1,
+            'per_fecha_cierre' => '2025-12-31',
+        ], 'per_id');
+
+        // Insertar en staging una fila histórica de 2025 (como si ya estuviera en tránsito) y una nueva de 2026
+        DB::table('bd_staging_censo')->insert([
+            [
+                'codigo_patrimonial' => '740880370780',
+                'denominacion' => 'MONITOR LED',
+                'marca' => 'HP',
+                'modelo' => 'E24MV G4',
+                'fecha_censo' => '2025-08-31',
+                'anio_auditoria' => 2025,
+                'estado' => 'REGULAR',
+                'constatado_actual' => 'CENSADO',
+                'alerta_movimiento' => 'SIN VARIACIÓN',
+                'ubicacion' => 'LAB 3',
+                'dni_auditor' => 'SISTEMA',
+                'stg_hash' => hash('sha256', 'hist-2025'),
+                'stg_estado_validacion' => 'VALIDO',
+            ],
+            [
+                'codigo_patrimonial' => '740880370780',
+                'denominacion' => 'MONITOR LED',
+                'marca' => 'HP',
+                'modelo' => 'E24MV G4',
+                'fecha_censo' => '2026-12-10',
+                'anio_auditoria' => 2026,
+                'estado' => 'BUENO',
+                'constatado_actual' => 'CENSADO',
+                'alerta_movimiento' => 'REUBICADO',
+                'ubicacion' => 'LAB 1',
+                'dni_auditor' => 'SISTEMA',
+                'stg_hash' => hash('sha256', 'nuevo-2026'),
+                'stg_estado_validacion' => 'VALIDO',
+            ],
+        ]);
+
+        $admin = \App\Models\Usuario::where('usu_dni', '12345678')->firstOrFail();
+        $resp = $this->actingAs($admin)->post('/aprobar-lote');
+        $resp->assertRedirect();
+        $resp->assertSessionHas('success');
+
+        // 2025 permanece intacto (sin censo nuevo creado para per2025) y 2026 sí fue consolidado
+        $this->assertEquals(0, DB::table('cen_censos')->where('per_id', $per2025)->count());
+        $this->assertEquals(1, DB::table('bd_censo_campo')->count());
+        $this->assertEquals(0, DB::table('bd_staging_censo')->count());
+    }
+
+    /**
      * CP-06 (RF-11, RNF-05): Búsqueda filtrada insensible a mayúsculas/minúsculas responde en < 2 segundos.
      */
     public function test_cp06_busqueda_filtrada_insensible_a_mayusculas_y_rendimiento(): void

@@ -66,6 +66,23 @@ class IngestaService
     }
 
     /**
+     * Detecta si una fila corresponde a la cabecera de la hoja de cálculo y no a un activo real.
+     */
+    public function esFilaEncabezado(string $codigoNorm, string $denominacionNorm = ''): bool
+    {
+        $sinTildes = strtr($codigoNorm, ['Ó' => 'O', 'Í' => 'I', 'Á' => 'A', 'É' => 'E', 'Ú' => 'U']);
+        $encabezadosCodigo = ['CODIGO', 'CODIGO PATRIMONIAL', 'COD PATRIMONIAL', 'COD. PATRIMONIAL', 'CODIGO_PATRIMONIAL'];
+
+        if (in_array($sinTildes, $encabezadosCodigo, true)) {
+            return true;
+        }
+
+        $denSinTildes = strtr($denominacionNorm, ['Ó' => 'O', 'Í' => 'I', 'Á' => 'A', 'É' => 'E', 'Ú' => 'U']);
+
+        return $denSinTildes === 'DENOMINACION' && !preg_match('/\d/', $sinTildes);
+    }
+
+    /**
      * Valida y normaliza una fecha proveniente de hojas de cálculo (YYYY-MM-DD, DD/MM/YYYY, DD-MM-YYYY).
      *
      * @return array{fecha: ?string, error: ?string}
@@ -132,7 +149,7 @@ class IngestaService
     /**
      * Descarga el JSON desde el endpoint de Google Apps Script e ingesta de forma idempotente.
      *
-     * @return array{insertados: int, duplicados: int, observados: int, total: int}
+     * @return array{insertados: int, duplicados: int, observados: int, omitidos_cerrados: int, total: int}
      */
     public function sincronizarDesdeEndpoint(string $url, int $timeout = 60): array
     {
@@ -157,20 +174,27 @@ class IngestaService
     }
 
     /**
-     * Procesa e inserta un lote en bd_staging_censo con validación de formatos (RF-04, CP-03)
-     * e idempotencia mediante hash SHA-256 + cláusula ON CONFLICT DO NOTHING (RNF-04, CP-04).
+     * Procesa e inserta un lote en bd_staging_censo con validación de formatos (RF-04, CP-03),
+     * omisión segura de años fiscales ya cerrados (RF-17) e idempotencia SHA-256 + ON CONFLICT (RNF-04, CP-04).
      *
-     * @return array{insertados: int, duplicados: int, observados: int, total: int}
+     * @return array{insertados: int, duplicados: int, observados: int, omitidos_cerrados: int, total: int}
      */
     public function ingestarLote(array $items): array
     {
         $insertados = 0;
         $duplicados = 0;
         $observados = 0;
+        $omitidosCerrados = 0;
         $total = 0;
 
-        DB::transaction(function () use ($items, &$insertados, &$duplicados, &$observados, &$total) {
-            foreach ($items as $idx => $item) {
+        $aniosCerrados = DB::table('bd_periodos_fiscales')
+            ->where('per_cerrado', 1)
+            ->pluck('per_anio')
+            ->mapWithKeys(fn ($anio) => [(int) $anio => true])
+            ->all();
+
+        DB::transaction(function () use ($items, $aniosCerrados, &$insertados, &$duplicados, &$observados, &$omitidosCerrados, &$total) {
+            foreach ($items as $item) {
                 if (!is_array($item)) {
                     continue;
                 }
@@ -182,29 +206,31 @@ class IngestaService
                 }
 
                 $total++;
-                $incidencias = [];
 
                 $codigoRaw = $item['codigo'] ?? $item['codigo_patrimonial'] ?? '';
                 $codigo = $this->normalizarTexto((string) $codigoRaw);
-                if ($codigo === '') {
-                    $incidencias[] = 'Código patrimonial vacío';
+
+                // Omitir filas de encabezado repetidas en la hoja (ej. "CODIGO PATRIMONIAL", "DENOMINACION")
+                if ($this->esFilaEncabezado($codigo, $this->normalizarTexto($item['denominacion'] ?? ''))) {
+                    $total--;
+                    continue;
                 }
 
                 $denominacionRaw = $this->normalizarTexto($item['denominacion'] ?? '');
-                if ($denominacionRaw === '') {
-                    $incidencias[] = 'Denominación vacía';
-                }
                 $denominacion = $denominacionRaw ?: 'SIN DENOMINACION';
 
                 $fechaResultado = $this->normalizarFecha(isset($item['fecha']) ? (string) $item['fecha'] : ($item['fecha_censo'] ?? null));
-                if ($fechaResultado['error'] !== null) {
-                    $incidencias[] = $fechaResultado['error'];
-                }
                 $fechaCenso = $fechaResultado['fecha'];
 
                 $anioAuditoria = !empty($item['anio_auditoria'])
                     ? (int) $item['anio_auditoria']
                     : ($fechaCenso ? (int) substr($fechaCenso, 0, 4) : (int) date('Y'));
+
+                // Si la fila pertenece a un período fiscal histórico ya cerrado (ej. 2025), omitir sin tocar el histórico
+                if (isset($aniosCerrados[$anioAuditoria])) {
+                    $omitidosCerrados++;
+                    continue;
+                }
 
                 $orden = (isset($item['orden']) && trim((string) $item['orden']) !== '')
                     ? (int) $item['orden']
@@ -309,6 +335,7 @@ class IngestaService
             'insertados' => $insertados,
             'duplicados' => $duplicados,
             'observados' => $observados,
+            'omitidos_cerrados' => $omitidosCerrados,
             'total' => $total,
         ];
     }
@@ -402,13 +429,14 @@ class IngestaService
 
     /**
      * Consolida en bloque los registros válidos de bd_staging_censo hacia bd_activos_maestro y bd_censo_campo
-     * dentro de una transacción ACID, respetando períodos cerrados y auditando en bitácora (RF-05..RF-08, CP-05).
+     * dentro de una transacción ACID, omitiendo sin tocar cualquier fila de períodos ya cerrados (RF-05..RF-08, RF-17).
      *
-     * @return array{aprobados: int, observados_pendientes: int}
+     * @return array{aprobados: int, omitidos_cerrados: int, observados_pendientes: int}
      */
     public function aprobarLote(?int $usuId = null): array
     {
         $op = SqlCompat::ilikeOp();
+        set_time_limit(180);
 
         return DB::transaction(function () use ($op, $usuId) {
             $registros = DB::table('bd_staging_censo')
@@ -428,12 +456,34 @@ class IngestaService
                 );
             }
 
+            $aniosCerrados = DB::table('bd_periodos_fiscales')
+                ->where('per_cerrado', 1)
+                ->pluck('per_anio')
+                ->mapWithKeys(fn ($anio) => [(int) $anio => true])
+                ->all();
+
+            // Cachés en memoria con claves normalizadas para acelerar lotes grandes (1000+ filas)
             $cacheCensos = [];
+            $cacheMarcas = DB::table('mar_marcas')->get()
+                ->mapWithKeys(fn ($r) => [$this->normalizarTexto($r->mar_nombre) => (int) $r->mar_id])->all();
+            $cacheColores = DB::table('col_colores')->get()
+                ->mapWithKeys(fn ($r) => [$this->normalizarTexto($r->col_nombre) => (int) $r->col_id])->all();
+            $cacheClasificadores = DB::table('sla_clasificadores')->get()
+                ->mapWithKeys(fn ($r) => [$this->normalizarTexto($r->cla_descripcion) => (int) $r->cla_id])->all();
+            $cacheEstados = DB::table('bd_estados_fisicos')->get()
+                ->mapWithKeys(fn ($r) => [$this->normalizarTexto($r->est_nombre) => (int) $r->est_id])->all();
+            $cacheModelos = [];
+            $cacheUbicaciones = [];
+
             $aprobados = 0;
+            $omitidosCerrados = 0;
+            $logsBitacora = [];
+            $ahora = now();
+            $usuarioAudit = $usuId ?? \Illuminate\Support\Facades\Auth::id() ?? DB::table('bd_usuarios')->orderBy('usu_id')->value('usu_id');
 
             foreach ($registros as $reg) {
                 $codigo = $this->normalizarTexto($reg->codigo_patrimonial);
-                if ($codigo === '') {
+                if ($codigo === '' || $this->esFilaEncabezado($codigo, $this->normalizarTexto($reg->denominacion))) {
                     continue;
                 }
 
@@ -441,8 +491,11 @@ class IngestaService
                     ? (int) $reg->anio_auditoria
                     : (int) date('Y', strtotime($reg->fecha_censo ?? now()));
 
-                // Verificar que el año fiscal no esté cerrado (RF-17, CP-08)
-                $this->periodoService->asegurarAnioAbierto($anio, null, 'CONSOLIDACION DE LOTE');
+                // Si el registro corresponde a un período ya cerrado (ej. 2025), proteger el histórico sin abortar los registros del período abierto (ej. 2026)
+                if (isset($aniosCerrados[$anio])) {
+                    $omitidosCerrados++;
+                    continue;
+                }
 
                 if (!isset($cacheCensos[$anio])) {
                     $periodo = DB::table('bd_periodos_fiscales')->where('per_anio', $anio)->first();
@@ -466,26 +519,56 @@ class IngestaService
                 $cerId = $cacheCensos[$anio];
 
                 $marNombre = $this->normalizarTexto($reg->marca) ?: 'SIN MARCA';
-                $marca = DB::table('mar_marcas')->where('mar_nombre', $op, $marNombre)->first();
-                $marId = $marca ? $marca->mar_id : DB::table('mar_marcas')->insertGetId(['mar_nombre' => $marNombre], 'mar_id');
+                if (!isset($cacheMarcas[$marNombre])) {
+                    $marca = DB::table('mar_marcas')->where('mar_nombre', $op, $marNombre)->first();
+                    $cacheMarcas[$marNombre] = $marca
+                        ? (int) $marca->mar_id
+                        : (int) DB::table('mar_marcas')->insertGetId(['mar_nombre' => $marNombre], 'mar_id');
+                }
+                $marId = $cacheMarcas[$marNombre];
 
                 $modNombre = $this->normalizarTexto($reg->modelo) ?: 'SIN MODELO';
-                $modelo = DB::table('mod_modelos')->where('mod_nombre', $op, $modNombre)->where('mar_id', $marId)->first();
-                $modId = $modelo ? $modelo->mod_id : DB::table('mod_modelos')->insertGetId(['mod_nombre' => $modNombre, 'mar_id' => $marId], 'mod_id');
+                $modKey = "{$marId}|{$modNombre}";
+                if (!isset($cacheModelos[$modKey])) {
+                    $modelo = DB::table('mod_modelos')->where('mod_nombre', $op, $modNombre)->where('mar_id', $marId)->first();
+                    $cacheModelos[$modKey] = $modelo
+                        ? (int) $modelo->mod_id
+                        : (int) DB::table('mod_modelos')->insertGetId(['mod_nombre' => $modNombre, 'mar_id' => $marId], 'mod_id');
+                }
+                $modId = $cacheModelos[$modKey];
 
                 $colNombre = $this->normalizarTexto($reg->color) ?: 'SIN COLOR';
-                $color = DB::table('col_colores')->where('col_nombre', $op, $colNombre)->first();
-                $colId = $color ? $color->col_id : DB::table('col_colores')->insertGetId(['col_nombre' => $colNombre], 'col_id');
+                if (!isset($cacheColores[$colNombre])) {
+                    $color = DB::table('col_colores')->where('col_nombre', $op, $colNombre)->first();
+                    $cacheColores[$colNombre] = $color
+                        ? (int) $color->col_id
+                        : (int) DB::table('col_colores')->insertGetId(['col_nombre' => $colNombre], 'col_id');
+                }
+                $colId = $cacheColores[$colNombre];
 
                 $claNombre = $this->normalizarTexto($reg->tipo) ?: 'SIN TIPO';
-                $clasificador = DB::table('sla_clasificadores')->where('cla_descripcion', $op, $claNombre)->first();
-                $claId = $clasificador ? $clasificador->cla_id : DB::table('sla_clasificadores')->insertGetId(['cla_descripcion' => $claNombre], 'cla_id');
+                if (!isset($cacheClasificadores[$claNombre])) {
+                    $clasificador = DB::table('sla_clasificadores')->where('cla_descripcion', $op, $claNombre)->first();
+                    $cacheClasificadores[$claNombre] = $clasificador
+                        ? (int) $clasificador->cla_id
+                        : (int) DB::table('sla_clasificadores')->insertGetId(['cla_descripcion' => $claNombre], 'cla_id');
+                }
+                $claId = $cacheClasificadores[$claNombre];
 
-                [$ubiId, $ubiNombreNorm] = $this->buscarOCrearUbicacion($reg->ubicacion);
+                $ubiRawKey = $this->normalizarTexto($reg->ubicacion);
+                if (!array_key_exists($ubiRawKey, $cacheUbicaciones)) {
+                    $cacheUbicaciones[$ubiRawKey] = $this->buscarOCrearUbicacion($reg->ubicacion);
+                }
+                [$ubiId, $ubiNombreNorm] = $cacheUbicaciones[$ubiRawKey];
 
                 $estNombre = $this->normalizarTexto($reg->estado) ?: 'SIN ESTADO';
-                $estado = DB::table('bd_estados_fisicos')->where('est_nombre', $op, $estNombre)->first();
-                $estId = $estado ? $estado->est_id : DB::table('bd_estados_fisicos')->insertGetId(['est_nombre' => $estNombre], 'est_id');
+                if (!isset($cacheEstados[$estNombre])) {
+                    $estado = DB::table('bd_estados_fisicos')->where('est_nombre', $op, $estNombre)->first();
+                    $cacheEstados[$estNombre] = $estado
+                        ? (int) $estado->est_id
+                        : (int) DB::table('bd_estados_fisicos')->insertGetId(['est_nombre' => $estNombre], 'est_id');
+                }
+                $estId = $cacheEstados[$estNombre];
 
                 $activoPrevio = DB::table('bd_activos_maestro')->where('act_codigo', $codigo)->first();
                 $censoPrevio = $activoPrevio
@@ -511,13 +594,13 @@ class IngestaService
                     'mod_id' => $modId,
                     'col_id' => $colId,
                     'cla_id' => $claId,
-                    'updated_at' => now(),
+                    'updated_at' => $ahora,
                 ];
                 if ($reg->stg_orden !== null) {
                     $datosMaestro['act_orden'] = $reg->stg_orden;
                 }
                 if (!$activoPrevio) {
-                    $datosMaestro['created_at'] = now();
+                    $datosMaestro['created_at'] = $ahora;
                 }
 
                 DB::table('bd_activos_maestro')->updateOrInsert(
@@ -525,10 +608,12 @@ class IngestaService
                     $datosMaestro
                 );
 
-                $activo = DB::table('bd_activos_maestro')->where('act_codigo', $codigo)->first();
+                $actId = $activoPrevio
+                    ? (int) $activoPrevio->act_id
+                    : (int) DB::table('bd_activos_maestro')->where('act_codigo', $codigo)->value('act_id');
 
                 DB::table('bd_censo_campo')->updateOrInsert(
-                    ['cer_id' => $cerId, 'act_id' => $activo->act_id],
+                    ['cer_id' => $cerId, 'act_id' => $actId],
                     [
                         'est_id' => $estId,
                         'ubi_id' => $ubiId,
@@ -537,22 +622,39 @@ class IngestaService
                     ]
                 );
 
-                $this->auditoriaService->registrar(
-                    (int) $activo->act_id,
-                    'CONSOLIDACION ETL',
-                    "Activo {$codigo} consolidado en período {$anio} (Ubicación: " . ($ubiNombreNorm ?: 'SIN UBICACIÓN') . ", Estado: {$estNombre}).",
-                    $usuId
-                );
+                if ($usuarioAudit) {
+                    $logsBitacora[] = [
+                        'act_id' => $actId,
+                        'usu_id' => (int) $usuarioAudit,
+                        'aud_accion' => 'CONSOLIDACION ETL',
+                        'aud_detalle' => "Activo {$codigo} consolidado en período {$anio} (Ubicación: " . ($ubiNombreNorm ?: 'SIN UBICACIÓN') . ", Estado: {$estNombre}).",
+                        'created_at' => $ahora,
+                    ];
+                }
 
                 $aprobados++;
             }
 
+            if (!empty($logsBitacora)) {
+                foreach (array_chunk($logsBitacora, 250) as $chunk) {
+                    DB::table('aud_bitacora_trazabilidad')->insert($chunk);
+                }
+            }
+
+            // Limpiar registros válidos ya procesados (y los omitidos de períodos cerrados) de staging
             DB::table('bd_staging_censo')
                 ->where('stg_estado_validacion', 'VALIDO')
                 ->delete();
 
+            if ($aprobados === 0 && $omitidosCerrados > 0) {
+                throw new \RuntimeException(
+                    "Política de cierre fiscal: Los {$omitidosCerrados} registro(s) en tránsito pertenecen a un período cerrado (solo lectura) y fueron omitidos sin modificar el histórico."
+                );
+            }
+
             return [
                 'aprobados' => $aprobados,
+                'omitidos_cerrados' => $omitidosCerrados,
                 'observados_pendientes' => $observadosCount,
             ];
         });
